@@ -1,0 +1,95 @@
+import express from 'express';
+import cors from 'cors';
+import helmet from 'helmet';
+import cookieParser from 'cookie-parser';
+import rateLimit from 'express-rate-limit';
+import swaggerUi from 'swagger-ui-express';
+import { prisma } from '@neqtra/database';
+import { env } from './config/env.js';
+import { openApiSpec } from './lib/openapi.js';
+import { errorHandler } from './middleware/error-handler.js';
+import { authRouter } from './modules/auth/auth.routes.js';
+import { organizationsRouter } from './modules/organizations/organizations.routes.js';
+import { workspacesRouter } from './modules/workspaces/workspaces.routes.js';
+import { analyticsRouter } from './modules/analytics/analytics.routes.js';
+
+export function createApp() {
+  const app = express();
+
+  app.set('trust proxy', 1);
+  app.use(helmet());
+
+  const allowedOrigins = env.CORS_ORIGINS.split(',').map((o) => o.trim());
+  app.use(
+    cors({
+      origin: (origin, callback) => {
+        if (!origin || allowedOrigins.includes(origin) || env.NODE_ENV !== 'production') {
+          callback(null, true);
+          return;
+        }
+        callback(new Error('Origin not allowed by CORS'));
+      },
+      credentials: true,
+    })
+  );
+
+  app.use(express.json({ limit: '2mb' }));
+  app.use(cookieParser());
+
+  if (env.NODE_ENV !== 'test') {
+    app.use(
+      '/api/v1/auth',
+      rateLimit({
+        windowMs: 15 * 60 * 1000,
+        max: 60,
+        standardHeaders: true,
+        legacyHeaders: false,
+      })
+    );
+  }
+
+  // OpenAPI documentation
+  app.use('/api/docs', swaggerUi.serve, swaggerUi.setup(openApiSpec));
+  app.get('/api/docs.json', (_req, res) => res.json(openApiSpec));
+
+  // Health checks
+  app.get('/api/v1/health', async (_req, res) => {
+    try {
+      await prisma.$queryRaw`SELECT 1`;
+      res.json({
+        success: true,
+        data: {
+          status: 'healthy',
+          service: 'neqtra-api',
+          database: 'connected',
+          timestamp: new Date().toISOString(),
+        },
+      });
+    } catch {
+      res.status(503).json({
+        success: false,
+        error: {
+          code: 'SERVICE_UNAVAILABLE',
+          message: 'Database connectivity check failed',
+        },
+      });
+    }
+  });
+
+  // Versioned API routes
+  app.use('/api/v1/auth', authRouter);
+  app.use('/api/v1/organizations', organizationsRouter);
+  app.use('/api/v1/workspaces', workspacesRouter);
+  app.use('/api/v1/analytics', analyticsRouter);
+
+  // 404 handler
+  app.use((_req, res) => {
+    res.status(404).json({
+      success: false,
+      error: { code: 'NOT_FOUND', message: 'Endpoint not found' },
+    });
+  });
+
+  app.use(errorHandler);
+  return app;
+}

@@ -1,0 +1,179 @@
+import { PrismaClient, AIProviderType, OrgRole } from '@prisma/client';
+
+const prisma = new PrismaClient();
+
+async function main() {
+  console.log('Seeding Neqtra AI platform defaults...');
+
+  // 1. Seed default subscription plans
+  const plans = [
+    {
+      code: 'starter',
+      name: 'Starter',
+      description: 'Essential AI sales automation for solo founders and small teams.',
+      monthlyPriceCents: 4900,
+      yearlyPriceCents: 47000,
+      maxWorkspaces: 1,
+      maxAgents: 2,
+      monthlyAiCredits: 1000,
+      features: {
+        unifiedInbox: true,
+        basicAnalytics: true,
+        approvalWorkflows: true,
+        whiteLabel: false,
+      },
+    },
+    {
+      code: 'growth',
+      name: 'Growth',
+      description: 'Multi-workspace automation and integrations for scaling revenue teams.',
+      monthlyPriceCents: 14900,
+      yearlyPriceCents: 143000,
+      maxWorkspaces: 5,
+      maxAgents: 10,
+      monthlyAiCredits: 10000,
+      features: {
+        unifiedInbox: true,
+        advancedAnalytics: true,
+        workflowBuilder: true,
+        multiIntegrations: true,
+        whiteLabel: false,
+      },
+    },
+    {
+      code: 'agency',
+      name: 'Agency',
+      description: 'Manage multiple client workspaces with white-label reporting and custom limits.',
+      monthlyPriceCents: 39900,
+      yearlyPriceCents: 383000,
+      maxWorkspaces: 25,
+      maxAgents: 50,
+      monthlyAiCredits: 50000,
+      features: {
+        unifiedInbox: true,
+        advancedAnalytics: true,
+        workflowBuilder: true,
+        multiIntegrations: true,
+        whiteLabel: true,
+        clientManagement: true,
+      },
+    },
+    {
+      code: 'enterprise',
+      name: 'Enterprise',
+      description: 'Custom limits, dedicated support, SSO, and bespoke integrations.',
+      monthlyPriceCents: 99900,
+      yearlyPriceCents: 999000,
+      maxWorkspaces: 100,
+      maxAgents: 250,
+      monthlyAiCredits: 250000,
+      features: {
+        unifiedInbox: true,
+        advancedAnalytics: true,
+        workflowBuilder: true,
+        multiIntegrations: true,
+        whiteLabel: true,
+        prioritySupport: true,
+        customIntegrations: true,
+      },
+    },
+  ];
+
+  for (const plan of plans) {
+    await prisma.plan.upsert({
+      where: { code: plan.code },
+      update: plan,
+      create: plan,
+    });
+  }
+
+  // 2. Seed default AI providers and models
+  const providers: Array<{
+    type: AIProviderType;
+    name: string;
+    isDefault?: boolean;
+    models: Array<{
+      modelKey: string;
+      displayName: string;
+      contextWindow: number;
+      inputCostPer1MTokens: number;
+      outputCostPer1MTokens: number;
+    }>;
+  }> = [
+    {
+      type: AIProviderType.OPENAI,
+      name: 'OpenAI',
+      isDefault: true,
+      models: [
+        { modelKey: 'gpt-4o-mini', displayName: 'GPT-4o Mini', contextWindow: 128000, inputCostPer1MTokens: 0.15, outputCostPer1MTokens: 0.6 },
+        { modelKey: 'gpt-4o', displayName: 'GPT-4o', contextWindow: 128000, inputCostPer1MTokens: 2.5, outputCostPer1MTokens: 10.0 },
+      ],
+    },
+    {
+      type: AIProviderType.GEMINI,
+      name: 'Google Gemini',
+      models: [
+        { modelKey: 'gemini-2.0-flash', displayName: 'Gemini 2.0 Flash', contextWindow: 1000000, inputCostPer1MTokens: 0.1, outputCostPer1MTokens: 0.4 },
+        { modelKey: 'gemini-2.5-pro', displayName: 'Gemini 2.5 Pro', contextWindow: 1000000, inputCostPer1MTokens: 1.25, outputCostPer1MTokens: 10.0 },
+      ],
+    },
+    {
+      type: AIProviderType.ANTHROPIC,
+      name: 'Anthropic',
+      models: [
+        { modelKey: 'claude-3-5-sonnet-latest', displayName: 'Claude 3.5 Sonnet', contextWindow: 200000, inputCostPer1MTokens: 3.0, outputCostPer1MTokens: 15.0 },
+      ],
+    },
+    {
+      type: AIProviderType.OLLAMA,
+      name: 'Ollama (Local)',
+      models: [
+        { modelKey: 'llama3.2', displayName: 'Llama 3.2 (Local)', contextWindow: 128000, inputCostPer1MTokens: 0, outputCostPer1MTokens: 0 },
+      ],
+    },
+  ];
+
+  for (const p of providers) {
+    const provider = await prisma.aIProvider.upsert({
+      where: { type: p.type },
+      update: { name: p.name, isDefault: Boolean(p.isDefault) },
+      create: { type: p.type, name: p.name, isDefault: Boolean(p.isDefault) },
+    });
+
+    for (const m of p.models) {
+      await prisma.aIModel.upsert({
+        where: { providerId_modelKey: { providerId: provider.id, modelKey: m.modelKey } },
+        update: m,
+        create: { ...m, providerId: provider.id },
+      });
+    }
+  }
+
+  // 3. Seed Roles
+  const roleDescriptions: Record<OrgRole, string> = {
+    ORG_OWNER: 'Full administrative and billing control over the organization',
+    AGENCY_ADMIN: 'Manage multiple client workspaces, agents, and team permissions',
+    SALES_MANAGER: 'Manage sales reps, review and approve AI replies, view analytics',
+    SALES_REP: 'Manage assigned leads, conversations, and meeting bookings',
+    VIEWER: 'Read-only access to dashboards and reports',
+  };
+
+  for (const [role, description] of Object.entries(roleDescriptions)) {
+    await prisma.role.upsert({
+      where: { name: role as OrgRole },
+      update: { description },
+      create: { name: role as OrgRole, description },
+    });
+  }
+
+  console.log('Seed complete.');
+}
+
+main()
+  .catch((err) => {
+    console.error('Seed failed:', err);
+    process.exit(1);
+  })
+  .finally(async () => {
+    await prisma.$disconnect();
+  });

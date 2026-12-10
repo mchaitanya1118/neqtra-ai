@@ -1,0 +1,24 @@
+{
+  "name": "neqtra-ai",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Neqtra AI — Autonomous AI Sales & Lead Management SaaS",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev:api": "npm --workspace=@neqtra/api run dev",
+    "dev:web": "npm --workspace=@neqtra/web run dev",
+    "build": "npm --workspace=@neqtra/types run build && npm --workspace=@neqtra/shared run build && npm --workspace=@neqtra/database run build && npm --workspace=@neqtra/api run build && npm --workspace=@neqtra/web run build",
+    "typecheck": "npm --workspaces --if-present run typecheck",
+    "test": "npm --workspaces --if-present run test",
+    "db:generate": "npm --workspace=@neqtra/database run generate",
+    "db:migrate": "npm --workspace=@neqtra/database run migrate:dev",
+    "db:deploy": "npm --workspace=@neqtra/database run migrate:deploy",
+    "db:seed": "npm --workspace=@neqtra/database run seed"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

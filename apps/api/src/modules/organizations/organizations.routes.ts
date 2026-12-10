@@ -1,0 +1,219 @@
+import crypto from 'node:crypto';
+import { Router } from 'express';
+import { z } from 'zod';
+import { prisma } from '@neqtra/database';
+import { ForbiddenError, NotFoundError, slugify } from '@neqtra/shared';
+import { hasPermission } from '@neqtra/types';
+import { requireAuth, type AuthenticatedRequest } from '../../middleware/auth.js';
+
+export const organizationsRouter = Router();
+
+const createOrgSchema = z.object({
+  name: z.string().trim().min(2).max(100),
+  billingEmail: z.string().email().optional(),
+  website: z.string().url().optional(),
+});
+
+const updateOrgSchema = z.object({
+  name: z.string().trim().min(2).max(100).optional(),
+  billingEmail: z.string().email().optional(),
+  website: z.string().url().nullable().optional(),
+});
+
+organizationsRouter.use(requireAuth);
+
+organizationsRouter.get('/', async (req: AuthenticatedRequest, res, next) => {
+  try {
+    const memberships = await prisma.organizationMember.findMany({
+      where: {
+        userId: req.auth!.userId,
+        organization: { deletedAt: null },
+      },
+      include: {
+        organization: {
+          include: {
+            workspaces: {
+              where: { deletedAt: null },
+              select: { id: true, name: true, slug: true, timezone: true },
+            },
+            _count: { select: { members: true, workspaces: true } },
+          },
+        },
+      },
+      orderBy: { createdAt: 'asc' },
+    });
+
+    res.json({
+      success: true,
+      data: memberships.map((m) => ({
+        id: m.organization.id,
+        name: m.organization.name,
+        slug: m.organization.slug,
+        status: m.organization.status,
+        billingEmail: m.organization.billingEmail,
+        website: m.organization.website,
+        role: m.role,
+        memberCount: m.organization._count.members,
+        workspaceCount: m.organization._count.workspaces,
+        workspaces: m.organization.workspaces,
+        createdAt: m.organization.createdAt,
+      })),
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+organizationsRouter.post('/', async (req: AuthenticatedRequest, res, next) => {
+  try {
+    const input = createOrgSchema.parse(req.body);
+    const slug = `${slugify(input.name) || 'org'}-${crypto.randomBytes(3).toString('hex')}`;
+
+    const org = await prisma.$transaction(async (tx) => {
+      const created = await tx.organization.create({
+        data: {
+          name: input.name,
+          slug,
+          billingEmail: input.billingEmail ?? req.auth!.email,
+          website: input.website,
+          status: 'TRIAL',
+        },
+      });
+
+      await tx.organizationMember.create({
+        data: {
+          organizationId: created.id,
+          userId: req.auth!.userId,
+          role: 'ORG_OWNER',
+        },
+      });
+
+      await tx.workspace.create({
+        data: {
+          organizationId: created.id,
+          name: 'Default Workspace',
+          slug: 'default',
+          timezone: 'UTC',
+        },
+      });
+
+      await tx.auditLog.create({
+        data: {
+          organizationId: created.id,
+          userId: req.auth!.userId,
+          action: 'ORGANIZATION_CREATED',
+          resource: 'Organization',
+          resourceId: created.id,
+        },
+      });
+
+      return created;
+    });
+
+    res.status(201).json({ success: true, data: org });
+  } catch (err) {
+    next(err);
+  }
+});
+
+organizationsRouter.get('/:id', async (req: AuthenticatedRequest, res, next) => {
+  try {
+    const orgId = String(req.params.id);
+    const membership = await prisma.organizationMember.findUnique({
+      where: { organizationId_userId: { organizationId: orgId, userId: req.auth!.userId } },
+      include: {
+        organization: {
+          include: {
+            workspaces: { where: { deletedAt: null }, orderBy: { createdAt: 'asc' } },
+            subscription: { include: { plan: true } },
+            _count: { select: { members: true, workspaces: true } },
+          },
+        },
+      },
+    });
+
+    if (!membership || membership.organization.deletedAt) {
+      throw new ForbiddenError('You do not have access to this organization');
+    }
+
+    res.json({
+      success: true,
+      data: {
+        ...membership.organization,
+        role: membership.role,
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+organizationsRouter.patch('/:id', async (req: AuthenticatedRequest, res, next) => {
+  try {
+    const orgId = String(req.params.id);
+    const input = updateOrgSchema.parse(req.body);
+
+    const membership = await prisma.organizationMember.findUnique({
+      where: { organizationId_userId: { organizationId: orgId, userId: req.auth!.userId } },
+    });
+
+    if (!membership && !req.auth!.isPlatformAdmin) {
+      throw new ForbiddenError('You do not have access to this organization');
+    }
+
+    if (
+      membership &&
+      !hasPermission(membership.role, 'org:write', req.auth!.isPlatformAdmin)
+    ) {
+      throw new ForbiddenError('Missing permission: org:write');
+    }
+
+    const updated = await prisma.organization.update({
+      where: { id: orgId },
+      data: input,
+    });
+
+    res.json({ success: true, data: updated });
+  } catch (err) {
+    next(err);
+  }
+});
+
+organizationsRouter.get('/:id/members', async (req: AuthenticatedRequest, res, next) => {
+  try {
+    const orgId = String(req.params.id);
+    const membership = await prisma.organizationMember.findUnique({
+      where: { organizationId_userId: { organizationId: orgId, userId: req.auth!.userId } },
+    });
+
+    if (!membership && !req.auth!.isPlatformAdmin) {
+      throw new ForbiddenError('You do not have access to this organization');
+    }
+
+    const members = await prisma.organizationMember.findMany({
+      where: { organizationId: orgId },
+      include: {
+        user: {
+          select: { id: true, email: true, fullName: true, avatarUrl: true, lastLoginAt: true },
+        },
+      },
+      orderBy: { createdAt: 'asc' },
+    });
+
+    if (!members.length) {
+      throw new NotFoundError('Organization');
+    }
+
+    res.json({
+      success: true,
+      data: members.map((m) => ({
+        id: m.id,
+        role: m.role,
+        joinedAt: m.joinedAt,
+        user: m.user,
+      })),
+    });
+  } catch (err) {
+    next(err);
+  }
+});
