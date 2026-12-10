@@ -24,6 +24,11 @@ import { webhooksRouter } from './modules/webhooks/webhooks.routes.js';
 import { meetingsRouter } from './modules/meetings/meetings.routes.js';
 import { workflowsRouter } from './modules/workflows/workflows.routes.js';
 import { notificationsRouter } from './modules/notifications/notifications.routes.js';
+import { usageRouter } from './modules/usage/usage.routes.js';
+import { billingRouter } from './modules/billing/billing.routes.js';
+import { reportsRouter } from './modules/reports/reports.routes.js';
+import { apiKeysRouter } from './modules/apikeys/apikeys.routes.js';
+import { adminRouter } from './modules/admin/admin.routes.js';
 import { eventsRouter } from './lib/realtime.js';
 
 export function createApp() {
@@ -106,6 +111,11 @@ export function createApp() {
   app.use('/api/v1/meetings', meetingsRouter);
   app.use('/api/v1/workflows', workflowsRouter);
   app.use('/api/v1/notifications', notificationsRouter);
+  app.use('/api/v1/usage', usageRouter);
+  app.use('/api/v1/billing', billingRouter);
+  app.use('/api/v1/reports', reportsRouter);
+  app.use('/api/v1/api-keys', apiKeysRouter);
+  app.use('/api/v1/admin', adminRouter);
   app.use('/api/v1/events', eventsRouter);
 
   // 404 handler

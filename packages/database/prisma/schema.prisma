@@ -401,22 +401,25 @@ model Workspace {
 // ============================================================================
 
 model Plan {
-  id               String   @id @default(uuid()) @db.Uuid
-  code             String   @unique
-  name             String
-  description      String?
-  monthlyPriceCents Int
-  yearlyPriceCents  Int
-  currency         String   @default("USD")
-  maxWorkspaces    Int      @default(1)
-  maxAgents        Int      @default(2)
-  monthlyAiCredits Int      @default(1000)
-  features         Json
-  stripePriceId    String?
-  razorpayPlanId   String?
-  isActive         Boolean  @default(true)
-  createdAt        DateTime @default(now())
-  updatedAt        DateTime @updatedAt
+  id                 String   @id @default(uuid()) @db.Uuid
+  code               String   @unique
+  name               String
+  description        String?
+  monthlyPriceCents  Int
+  yearlyPriceCents   Int
+  currency           String   @default("USD")
+  maxUsers           Int      @default(5)
+  maxWorkspaces      Int      @default(1)
+  maxAgents          Int      @default(2)
+  maxActiveWorkflows Int      @default(5)
+  monthlyExecutions  Int      @default(1000)
+  monthlyAiCredits   Int      @default(1000)
+  features           Json
+  stripePriceId      String?
+  razorpayPlanId     String?
+  isActive           Boolean  @default(true)
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
 
   subscriptions Subscription[]
 }
@@ -2011,4 +2014,65 @@ model FeatureFlag {
 
   @@unique([organizationId, key])
   @@index([key])
+}
+
+model PaymentTransaction {
+  id                String          @id @default(uuid()) @db.Uuid
+  organizationId    String          @db.Uuid
+  provider          BillingProvider
+  externalPaymentId String          @unique
+  amountCents       Int
+  currency          String          @default("USD")
+  status            String
+  type              String          @default("SUBSCRIPTION")
+  failureReason     String?
+  metadata          Json?
+  paidAt            DateTime?
+  createdAt         DateTime        @default(now())
+
+  @@index([organizationId, createdAt])
+  @@index([status])
+}
+
+model BillingWebhookEvent {
+  id              String          @id @default(uuid()) @db.Uuid
+  provider        BillingProvider
+  externalEventId String          @unique
+  eventType       String
+  verified        Boolean         @default(false)
+  payload         Json
+  processedAt     DateTime?
+  error           String?
+  createdAt       DateTime        @default(now())
+
+  @@index([provider, createdAt])
+}
+
+model SavedReport {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @db.Uuid
+  workspaceId    String?  @db.Uuid
+  createdById    String   @db.Uuid
+  name           String
+  reportType     String
+  config         Json
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  executions ReportExecution[]
+
+  @@index([organizationId, createdAt])
+}
+
+model ReportExecution {
+  id          String          @id @default(uuid()) @db.Uuid
+  reportId    String          @db.Uuid
+  status      ExecutionStatus @default(COMPLETED)
+  rowCount    Int             @default(0)
+  resultData  Json?
+  createdAt   DateTime        @default(now())
+
+  report SavedReport @relation(fields: [reportId], references: [id], onDelete: Cascade)
+
+  @@index([reportId, createdAt])
 }

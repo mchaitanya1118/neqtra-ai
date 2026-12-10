@@ -28,7 +28,10 @@ import { IntegrationsHubPage } from './pages/app/IntegrationsHubPage';
 import { MeetingsPage } from './pages/app/MeetingsPage';
 import { AutomationPage } from './pages/app/AutomationPage';
 import { NotificationsPage } from './pages/app/NotificationsPage';
-import { ModuleStagePage } from './pages/app/ModuleStagePage';
+import { AnalyticsPage } from './pages/app/AnalyticsPage';
+import { BillingPage } from './pages/app/BillingPage';
+import { ApiKeysPage } from './pages/app/ApiKeysPage';
+import { SuperAdminPage } from './pages/admin/SuperAdminPage';
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
   const accessToken = useAuthStore((s) => s.accessToken);
@@ -86,37 +89,10 @@ export function App() {
           <Route path="integrations" element={<IntegrationsHubPage />} />
           <Route path="meetings" element={<MeetingsPage />} />
           <Route path="automations" element={<AutomationPage />} />
-          <Route
-            path="analytics"
-            element={
-              <ModuleStagePage
-                title="Analytics & Reporting"
-                stage="Stage 6"
-                description="Channel, agent, team, and AI cost analytics with CSV export."
-              />
-            }
-          />
+          <Route path="analytics" element={<AnalyticsPage />} />
           <Route path="notifications" element={<NotificationsPage />} />
-          <Route
-            path="billing"
-            element={
-              <ModuleStagePage
-                title="Billing & Subscription"
-                stage="Stage 6"
-                description="Stripe and Razorpay subscription management, credits, and invoices."
-              />
-            }
-          />
-          <Route
-            path="api-keys"
-            element={
-              <ModuleStagePage
-                title="API Keys"
-                stage="Stage 6"
-                description="Scoped organization and workspace API keys."
-              />
-            }
-          />
+          <Route path="billing" element={<BillingPage />} />
+          <Route path="api-keys" element={<ApiKeysPage />} />
         </Route>
 
         {/* Platform Super Admin */}
@@ -130,16 +106,7 @@ export function App() {
             </ProtectedRoute>
           }
         >
-          <Route
-            index
-            element={
-              <ModuleStagePage
-                title="Platform Super Admin"
-                stage="Stage 6"
-                description="Global tenant management, MRR, AI provider controls, and feature flags."
-              />
-            }
-          />
+          <Route index element={<SuperAdminPage />} />
         </Route>
 
         <Route path="*" element={<Navigate to="/" replace />} />
