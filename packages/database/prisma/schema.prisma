@@ -212,6 +212,8 @@ enum WorkflowStatus {
 enum ExecutionStatus {
   PENDING
   RUNNING
+  WAITING
+  AWAITING_APPROVAL
   COMPLETED
   FAILED
   CANCELLED
@@ -1614,23 +1616,48 @@ model ApprovalRequest {
 // ============================================================================
 
 model Workflow {
-  id             String         @id @default(uuid()) @db.Uuid
-  organizationId String         @db.Uuid
-  workspaceId    String         @db.Uuid
-  name           String
-  description    String?
-  status         WorkflowStatus @default(DRAFT)
-  version        Int            @default(1)
-  triggerType    String
-  definition     Json
-  createdAt      DateTime       @default(now())
-  updatedAt      DateTime       @updatedAt
+  id                   String         @id @default(uuid()) @db.Uuid
+  organizationId       String         @db.Uuid
+  workspaceId          String         @db.Uuid
+  createdById          String?        @db.Uuid
+  activeVersionId      String?        @db.Uuid
+  name                 String
+  description          String?
+  status               WorkflowStatus @default(DRAFT)
+  version              Int            @default(1)
+  triggerType          String
+  definition           Json
+  lastExecutedAt       DateTime?
+  totalExecutions      Int            @default(0)
+  successfulExecutions Int            @default(0)
+  createdAt            DateTime       @default(now())
+  updatedAt            DateTime       @updatedAt
 
-  workspace  Workspace           @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  nodes      WorkflowNode[]
-  executions WorkflowExecution[]
+  workspace   Workspace            @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  nodes       WorkflowNode[]
+  connections WorkflowConnection[]
+  versions    WorkflowVersion[]
+  executions  WorkflowExecution[]
+  schedules   WorkflowSchedule[]
 
   @@index([organizationId, workspaceId, status])
+}
+
+model WorkflowVersion {
+  id            String   @id @default(uuid()) @db.Uuid
+  organizationId String  @db.Uuid
+  workflowId    String   @db.Uuid
+  versionNumber Int
+  definition    Json
+  publishedById String?  @db.Uuid
+  publishedAt   DateTime @default(now())
+  createdAt     DateTime @default(now())
+
+  workflow   Workflow            @relation(fields: [workflowId], references: [id], onDelete: Cascade)
+  executions WorkflowExecution[]
+
+  @@unique([workflowId, versionNumber])
+  @@index([organizationId, workflowId])
 }
 
 model WorkflowNode {
@@ -1649,19 +1676,167 @@ model WorkflowNode {
   @@unique([workflowId, nodeKey])
 }
 
-model WorkflowExecution {
-  id          String          @id @default(uuid()) @db.Uuid
-  workflowId  String          @db.Uuid
-  status      ExecutionStatus @default(PENDING)
-  triggerData Json?
-  logs        Json?
-  startedAt   DateTime        @default(now())
-  completedAt DateTime?
-  error       String?
+model WorkflowConnection {
+  id              String   @id @default(uuid()) @db.Uuid
+  workflowId      String   @db.Uuid
+  sourceNodeKey   String
+  targetNodeKey   String
+  sourceHandle    String?
+  label           String?
+  conditionBranch String?
+  createdAt       DateTime @default(now())
 
   workflow Workflow @relation(fields: [workflowId], references: [id], onDelete: Cascade)
 
+  @@index([workflowId])
+}
+
+model WorkflowExecution {
+  id             String          @id @default(uuid()) @db.Uuid
+  organizationId String?         @db.Uuid
+  workspaceId    String?         @db.Uuid
+  workflowId     String          @db.Uuid
+  versionId      String?         @db.Uuid
+  idempotencyKey String?         @unique
+  triggerEvent   String?
+  currentNodeKey String?
+  status         ExecutionStatus @default(PENDING)
+  triggerData    Json?
+  contextData    Json?
+  logs           Json?
+  durationMs     Int             @default(0)
+  startedAt      DateTime        @default(now())
+  completedAt    DateTime?
+  cancelledAt    DateTime?
+  error          String?
+
+  workflow       Workflow                @relation(fields: [workflowId], references: [id], onDelete: Cascade)
+  version        WorkflowVersion?        @relation(fields: [versionId], references: [id], onDelete: SetNull)
+  nodeExecutions WorkflowNodeExecution[]
+  approvals      WorkflowApproval[]
+  schedules      WorkflowSchedule[]
+
   @@index([workflowId, startedAt])
+  @@index([organizationId, workspaceId, status])
+}
+
+model WorkflowNodeExecution {
+  id           String          @id @default(uuid()) @db.Uuid
+  executionId  String          @db.Uuid
+  nodeKey      String
+  nodeType     String
+  label        String
+  status       ExecutionStatus @default(PENDING)
+  inputData    Json?
+  outputData   Json?
+  retryCount   Int             @default(0)
+  durationMs   Int             @default(0)
+  errorMessage String?
+  startedAt    DateTime        @default(now())
+  completedAt  DateTime?
+
+  execution WorkflowExecution @relation(fields: [executionId], references: [id], onDelete: Cascade)
+
+  @@unique([executionId, nodeKey])
+  @@index([executionId, startedAt])
+}
+
+model WorkflowSchedule {
+  id                String   @id @default(uuid()) @db.Uuid
+  organizationId    String   @db.Uuid
+  workspaceId       String   @db.Uuid
+  workflowId        String   @db.Uuid
+  executionId       String   @db.Uuid
+  nextNodeKey       String
+  resumeAt          DateTime
+  timezone          String   @default("UTC")
+  businessHoursOnly Boolean  @default(false)
+  status            String   @default("SCHEDULED")
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  workflow  Workflow          @relation(fields: [workflowId], references: [id], onDelete: Cascade)
+  execution WorkflowExecution @relation(fields: [executionId], references: [id], onDelete: Cascade)
+
+  @@index([status, resumeAt])
+  @@index([organizationId, workspaceId])
+}
+
+model WorkflowApproval {
+  id             String         @id @default(uuid()) @db.Uuid
+  organizationId String         @db.Uuid
+  workspaceId    String         @db.Uuid
+  executionId    String         @db.Uuid
+  nodeKey        String
+  actionSummary  String
+  proposedPayload Json
+  editedPayload  Json?
+  status         ApprovalStatus @default(PENDING)
+  timeoutPolicy  String         @default("REMAIN_PAUSED")
+  approverId     String?        @db.Uuid
+  comment        String?
+  expiresAt      DateTime?
+  decidedAt      DateTime?
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+
+  execution WorkflowExecution @relation(fields: [executionId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, workspaceId, status])
+}
+
+model WorkflowSequence {
+  id              String         @id @default(uuid()) @db.Uuid
+  organizationId  String         @db.Uuid
+  workspaceId     String         @db.Uuid
+  name            String
+  description     String?
+  status          WorkflowStatus @default(DRAFT)
+  stopOnReply     Boolean        @default(true)
+  stopOnMeeting   Boolean        @default(true)
+  respectOptOut   Boolean        @default(true)
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+
+  steps       WorkflowSequenceStep[]
+  enrollments WorkflowEnrollment[]
+
+  @@index([organizationId, workspaceId, status])
+}
+
+model WorkflowSequenceStep {
+  id           String   @id @default(uuid()) @db.Uuid
+  sequenceId   String   @db.Uuid
+  stepOrder    Int
+  delayDays    Int      @default(0)
+  channel      String   @default("email")
+  subject      String?
+  bodyTemplate String
+  createdAt    DateTime @default(now())
+
+  sequence WorkflowSequence @relation(fields: [sequenceId], references: [id], onDelete: Cascade)
+
+  @@unique([sequenceId, stepOrder])
+}
+
+model WorkflowEnrollment {
+  id             String    @id @default(uuid()) @db.Uuid
+  organizationId String    @db.Uuid
+  workspaceId    String    @db.Uuid
+  sequenceId     String    @db.Uuid
+  contactId      String    @db.Uuid
+  leadId         String?   @db.Uuid
+  currentStep    Int       @default(0)
+  status         String    @default("ACTIVE")
+  stopReason     String?
+  nextRunAt      DateTime?
+  enrolledAt     DateTime  @default(now())
+  completedAt    DateTime?
+
+  sequence WorkflowSequence @relation(fields: [sequenceId], references: [id], onDelete: Cascade)
+
+  @@unique([sequenceId, contactId])
+  @@index([organizationId, workspaceId, status])
 }
 
 model FollowUp {

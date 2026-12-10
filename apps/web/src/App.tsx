@@ -26,6 +26,8 @@ import { AgentsPage } from './pages/app/AgentsPage';
 import { KnowledgePage } from './pages/app/KnowledgePage';
 import { IntegrationsHubPage } from './pages/app/IntegrationsHubPage';
 import { MeetingsPage } from './pages/app/MeetingsPage';
+import { AutomationPage } from './pages/app/AutomationPage';
+import { NotificationsPage } from './pages/app/NotificationsPage';
 import { ModuleStagePage } from './pages/app/ModuleStagePage';
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
@@ -83,36 +85,18 @@ export function App() {
           <Route path="knowledge" element={<KnowledgePage />} />
           <Route path="integrations" element={<IntegrationsHubPage />} />
           <Route path="meetings" element={<MeetingsPage />} />
-          <Route
-            path="automations"
-            element={
-              <ModuleStagePage
-                title="Follow-ups & Workflow Builder"
-                stage="Stage 5"
-                description="Visual workflow automation engine with optional n8n connector."
-              />
-            }
-          />
+          <Route path="automations" element={<AutomationPage />} />
           <Route
             path="analytics"
             element={
               <ModuleStagePage
                 title="Analytics & Reporting"
-                stage="Stage 5"
+                stage="Stage 6"
                 description="Channel, agent, team, and AI cost analytics with CSV export."
               />
             }
           />
-          <Route
-            path="notifications"
-            element={
-              <ModuleStagePage
-                title="Notifications"
-                stage="Stage 5"
-                description="In-app, email, and Slack alert preferences."
-              />
-            }
-          />
+          <Route path="notifications" element={<NotificationsPage />} />
           <Route
             path="billing"
             element={
