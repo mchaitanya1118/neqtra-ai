@@ -81,13 +81,13 @@ describe('Stage 1 — Foundation: Auth, RBAC, Encryption & Cross-Tenant Isolatio
     tenantAOrgId = res.body.data.user.organizations[0].id;
     tenantAWorkspaceId = res.body.data.user.organizations[0].workspaces[0].id;
 
-    // Verify default 8-stage pipeline and trial subscription were provisioned
+    // Verify default 9-stage pipeline and trial subscription were provisioned
     const pipeline = await prisma.pipeline.findFirst({
       where: { workspaceId: tenantAWorkspaceId },
       include: { stages: true },
     });
     expect(pipeline).not.toBeNull();
-    expect(pipeline?.stages).toHaveLength(8);
+    expect(pipeline?.stages).toHaveLength(9);
   });
 
   it('rotates refresh tokens and rejects reuse of revoked refresh tokens', async () => {

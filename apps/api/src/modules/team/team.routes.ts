@@ -1,0 +1,337 @@
+import crypto from 'node:crypto';
+import { Router } from 'express';
+import { z } from 'zod';
+import { prisma, type OrgRole } from '@neqtra/database';
+import { ConflictError, ForbiddenError, NotFoundError, sha256 } from '@neqtra/shared';
+import {
+  requireAuth,
+  requirePermission,
+  requireTenantContext,
+  type AuthenticatedRequest,
+} from '../../middleware/auth.js';
+import { realtimeBus } from '../../lib/realtime.js';
+
+export const teamRouter = Router();
+
+const ORG_ROLES = [
+  'ORG_OWNER',
+  'AGENCY_ADMIN',
+  'SALES_MANAGER',
+  'SALES_REP',
+  'VIEWER',
+] as const;
+
+/**
+ * POST /api/v1/team/invitations/accept
+ * Authenticated user accepts an invitation token (does not require X-Organization-Id header yet).
+ */
+teamRouter.post(
+  '/invitations/accept',
+  requireAuth,
+  async (req: AuthenticatedRequest, res, next) => {
+    try {
+      const { token } = z.object({ token: z.string().min(10) }).parse(req.body);
+      const tokenHash = sha256(token);
+
+      const invitation = await prisma.teamInvitation.findUnique({
+        where: { tokenHash },
+        include: { organization: { select: { id: true, name: true } } },
+      });
+
+      if (!invitation || invitation.status !== 'PENDING' || invitation.expiresAt < new Date()) {
+        throw new NotFoundError('Valid pending invitation');
+      }
+
+      if (invitation.email.toLowerCase() !== req.auth!.email.toLowerCase()) {
+        throw new ForbiddenError('This invitation was issued for a different email address');
+      }
+
+      const member = await prisma.$transaction(async (tx) => {
+        const created = await tx.organizationMember.upsert({
+          where: {
+            organizationId_userId: {
+              organizationId: invitation.organizationId,
+              userId: req.auth!.userId,
+            },
+          },
+          update: { role: invitation.role },
+          create: {
+            organizationId: invitation.organizationId,
+            userId: req.auth!.userId,
+            role: invitation.role,
+            invitedById: invitation.invitedById,
+          },
+        });
+
+        await tx.teamInvitation.update({
+          where: { id: invitation.id },
+          data: { status: 'ACCEPTED', acceptedAt: new Date() },
+        });
+
+        await tx.auditLog.create({
+          data: {
+            organizationId: invitation.organizationId,
+            userId: req.auth!.userId,
+            action: 'INVITATION_ACCEPTED',
+            resource: 'TeamInvitation',
+            resourceId: invitation.id,
+          },
+        });
+
+        return created;
+      });
+
+      realtimeBus.emit(invitation.organizationId, 'team.updated', {
+        action: 'member_joined',
+        userId: req.auth!.userId,
+      });
+
+      res.json({
+        success: true,
+        data: {
+          member,
+          organization: invitation.organization,
+        },
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+teamRouter.use(requireAuth, requireTenantContext);
+
+/**
+ * GET /api/v1/team
+ * Lists organization members with real workload counts (assigned leads & open conversations)
+ * and pending invitations.
+ */
+teamRouter.get(
+  '/',
+  requirePermission('org:read'),
+  async (req: AuthenticatedRequest, res, next) => {
+    try {
+      const organizationId = req.tenant!.organizationId;
+      const [members, invitations] = await Promise.all([
+        prisma.organizationMember.findMany({
+          where: { organizationId },
+          include: {
+            user: {
+              select: {
+                id: true,
+                email: true,
+                fullName: true,
+                avatarUrl: true,
+                lastLoginAt: true,
+              },
+            },
+          },
+          orderBy: { createdAt: 'asc' },
+        }),
+        prisma.teamInvitation.findMany({
+          where: { organizationId, status: 'PENDING' },
+          include: { invitedBy: { select: { id: true, fullName: true, email: true } } },
+          orderBy: { createdAt: 'desc' },
+        }),
+      ]);
+
+      const workloads = await Promise.all(
+        members.map(async (m) => {
+          const [assignedLeads, openConversations] = await Promise.all([
+            prisma.lead.count({
+              where: { organizationId, ownerId: m.userId, deletedAt: null },
+            }),
+            prisma.conversation.count({
+              where: {
+                organizationId,
+                assignedToId: m.userId,
+                status: { notIn: ['ARCHIVED', 'CLOSED', 'RESOLVED'] },
+              },
+            }),
+          ]);
+          return {
+            id: m.id,
+            role: m.role,
+            joinedAt: m.joinedAt,
+            user: m.user,
+            workload: { assignedLeads, openConversations },
+          };
+        })
+      );
+
+      res.json({
+        success: true,
+        data: {
+          members: workloads,
+          invitations,
+        },
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+/**
+ * POST /api/v1/team/invitations
+ */
+teamRouter.post(
+  '/invitations',
+  requirePermission('org:members:manage'),
+  async (req: AuthenticatedRequest, res, next) => {
+    try {
+      const input = z
+        .object({
+          email: z.string().trim().email().toLowerCase(),
+          role: z.enum(ORG_ROLES).default('SALES_REP'),
+        })
+        .parse(req.body);
+
+      const organizationId = req.tenant!.organizationId;
+
+      const existingMember = await prisma.organizationMember.findFirst({
+        where: { organizationId, user: { email: input.email } },
+      });
+      if (existingMember) {
+        throw new ConflictError('This user is already a member of the organization');
+      }
+
+      const rawToken = crypto.randomBytes(24).toString('hex');
+      const tokenHash = sha256(rawToken);
+      const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+
+      const invitation = await prisma.teamInvitation.create({
+        data: {
+          organizationId,
+          email: input.email,
+          role: input.role as OrgRole,
+          tokenHash,
+          invitedById: req.auth!.userId,
+          expiresAt,
+        },
+      });
+
+      await prisma.auditLog.create({
+        data: {
+          organizationId,
+          userId: req.auth!.userId,
+          action: 'TEAM_INVITATION_CREATED',
+          resource: 'TeamInvitation',
+          resourceId: invitation.id,
+          details: { email: input.email, role: input.role },
+        },
+      });
+
+      res.status(201).json({
+        success: true,
+        data: {
+          invitation,
+          // Returned once so the admin can share or email the invite link
+          inviteToken: rawToken,
+        },
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+teamRouter.delete(
+  '/invitations/:id',
+  requirePermission('org:members:manage'),
+  async (req: AuthenticatedRequest, res, next) => {
+    try {
+      const inv = await prisma.teamInvitation.findFirst({
+        where: {
+          id: String(req.params.id),
+          organizationId: req.tenant!.organizationId,
+        },
+      });
+      if (!inv) throw new NotFoundError('TeamInvitation');
+
+      await prisma.teamInvitation.update({
+        where: { id: inv.id },
+        data: { status: 'REVOKED' },
+      });
+
+      res.json({ success: true, data: { revoked: true } });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+teamRouter.patch(
+  '/members/:memberId',
+  requirePermission('org:members:manage'),
+  async (req: AuthenticatedRequest, res, next) => {
+    try {
+      const { role } = z.object({ role: z.enum(ORG_ROLES) }).parse(req.body);
+      const organizationId = req.tenant!.organizationId;
+
+      const member = await prisma.organizationMember.findFirst({
+        where: { id: String(req.params.memberId), organizationId },
+      });
+      if (!member) throw new NotFoundError('OrganizationMember');
+
+      if (member.role === 'ORG_OWNER' && role !== 'ORG_OWNER') {
+        const ownerCount = await prisma.organizationMember.count({
+          where: { organizationId, role: 'ORG_OWNER' },
+        });
+        if (ownerCount <= 1) {
+          throw new ForbiddenError('Cannot demote the last Organization Owner');
+        }
+      }
+
+      const updated = await prisma.organizationMember.update({
+        where: { id: member.id },
+        data: { role: role as OrgRole },
+        include: { user: { select: { id: true, email: true, fullName: true } } },
+      });
+
+      realtimeBus.emit(organizationId, 'team.updated', {
+        action: 'role_updated',
+        memberId: updated.id,
+        role: updated.role,
+      });
+
+      res.json({ success: true, data: updated });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+teamRouter.delete(
+  '/members/:memberId',
+  requirePermission('org:members:manage'),
+  async (req: AuthenticatedRequest, res, next) => {
+    try {
+      const organizationId = req.tenant!.organizationId;
+      const member = await prisma.organizationMember.findFirst({
+        where: { id: String(req.params.memberId), organizationId },
+      });
+      if (!member) throw new NotFoundError('OrganizationMember');
+
+      if (member.role === 'ORG_OWNER') {
+        const ownerCount = await prisma.organizationMember.count({
+          where: { organizationId, role: 'ORG_OWNER' },
+        });
+        if (ownerCount <= 1) {
+          throw new ForbiddenError('Cannot remove the last Organization Owner');
+        }
+      }
+
+      await prisma.organizationMember.delete({ where: { id: member.id } });
+
+      realtimeBus.emit(organizationId, 'team.updated', {
+        action: 'member_removed',
+        memberId: member.id,
+      });
+
+      res.json({ success: true, data: { removed: true } });
+    } catch (err) {
+      next(err);
+    }
+  }
+);

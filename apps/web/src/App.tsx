@@ -16,6 +16,12 @@ import { LoginPage } from './pages/public/LoginPage';
 import { RegisterPage } from './pages/public/RegisterPage';
 import { OverviewPage } from './pages/app/OverviewPage';
 import { SettingsPage } from './pages/app/SettingsPage';
+import { InboxPage } from './pages/app/InboxPage';
+import { ContactsPage } from './pages/app/ContactsPage';
+import { LeadsPage } from './pages/app/LeadsPage';
+import { LeadDetailsPage } from './pages/app/LeadDetailsPage';
+import { PipelinePage } from './pages/app/PipelinePage';
+import { TeamPage } from './pages/app/TeamPage';
 import { ModuleStagePage } from './pages/app/ModuleStagePage';
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
@@ -63,46 +69,12 @@ export function App() {
         >
           <Route index element={<OverviewPage />} />
           <Route path="settings" element={<SettingsPage />} />
-          <Route
-            path="inbox"
-            element={
-              <ModuleStagePage
-                title="Unified Inbox"
-                stage="Stage 2"
-                description="Real-time multi-channel sales inbox with SSE updates and AI approval workflow."
-              />
-            }
-          />
-          <Route
-            path="leads"
-            element={
-              <ModuleStagePage
-                title="Leads CRM"
-                stage="Stage 2"
-                description="Contact management, CSV import/export, duplicate detection, and scoring."
-              />
-            }
-          />
-          <Route
-            path="pipeline"
-            element={
-              <ModuleStagePage
-                title="Sales Pipeline"
-                stage="Stage 2"
-                description="Customizable 8-stage Kanban pipeline from New to Won/Lost."
-              />
-            }
-          />
-          <Route
-            path="team"
-            element={
-              <ModuleStagePage
-                title="Team Management"
-                stage="Stage 2"
-                description="Invite sales managers, reps, and viewers with granular RBAC policies."
-              />
-            }
-          />
+          <Route path="inbox" element={<InboxPage />} />
+          <Route path="contacts" element={<ContactsPage />} />
+          <Route path="leads" element={<LeadsPage />} />
+          <Route path="leads/:id" element={<LeadDetailsPage />} />
+          <Route path="pipeline" element={<PipelinePage />} />
+          <Route path="team" element={<TeamPage />} />
           <Route
             path="agents"
             element={

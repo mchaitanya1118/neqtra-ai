@@ -12,6 +12,12 @@ import { authRouter } from './modules/auth/auth.routes.js';
 import { organizationsRouter } from './modules/organizations/organizations.routes.js';
 import { workspacesRouter } from './modules/workspaces/workspaces.routes.js';
 import { analyticsRouter } from './modules/analytics/analytics.routes.js';
+import { contactsRouter } from './modules/contacts/contacts.routes.js';
+import { leadsRouter } from './modules/leads/leads.routes.js';
+import { pipelinesRouter } from './modules/pipelines/pipelines.routes.js';
+import { inboxRouter } from './modules/inbox/inbox.routes.js';
+import { teamRouter } from './modules/team/team.routes.js';
+import { eventsRouter } from './lib/realtime.js';
 
 export function createApp() {
   const app = express();
@@ -81,6 +87,12 @@ export function createApp() {
   app.use('/api/v1/organizations', organizationsRouter);
   app.use('/api/v1/workspaces', workspacesRouter);
   app.use('/api/v1/analytics', analyticsRouter);
+  app.use('/api/v1/contacts', contactsRouter);
+  app.use('/api/v1/leads', leadsRouter);
+  app.use('/api/v1/pipelines', pipelinesRouter);
+  app.use('/api/v1/conversations', inboxRouter);
+  app.use('/api/v1/team', teamRouter);
+  app.use('/api/v1/events', eventsRouter);
 
   // 404 handler
   app.use((_req, res) => {

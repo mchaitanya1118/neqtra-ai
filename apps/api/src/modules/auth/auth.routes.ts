@@ -36,14 +36,15 @@ const refreshSchema = z.object({
 });
 
 const DEFAULT_PIPELINE_STAGES = [
-  { name: 'New', position: 0, color: '#6B7280', isWon: false, isLost: false },
-  { name: 'Contacted', position: 1, color: '#2563EB', isWon: false, isLost: false },
-  { name: 'Engaged', position: 2, color: '#7C3AED', isWon: false, isLost: false },
-  { name: 'Qualified', position: 3, color: '#0891B2', isWon: false, isLost: false },
-  { name: 'Meeting Booked', position: 4, color: '#D97706', isWon: false, isLost: false },
-  { name: 'Proposal', position: 5, color: '#4F46E5', isWon: false, isLost: false },
-  { name: 'Won', position: 6, color: '#059669', isWon: true, isLost: false },
-  { name: 'Lost', position: 7, color: '#DC2626', isWon: false, isLost: true },
+  { name: 'New', position: 0, probability: 10, color: '#6B7280', isWon: false, isLost: false },
+  { name: 'Contacted', position: 1, probability: 20, color: '#2563EB', isWon: false, isLost: false },
+  { name: 'Engaged', position: 2, probability: 35, color: '#7C3AED', isWon: false, isLost: false },
+  { name: 'Qualified', position: 3, probability: 50, color: '#0891B2', isWon: false, isLost: false },
+  { name: 'Meeting Booked', position: 4, probability: 65, color: '#D97706', isWon: false, isLost: false },
+  { name: 'Proposal Sent', position: 5, probability: 75, color: '#4F46E5', isWon: false, isLost: false },
+  { name: 'Negotiation', position: 6, probability: 85, color: '#0D9488', isWon: false, isLost: false },
+  { name: 'Won', position: 7, probability: 100, color: '#059669', isWon: true, isLost: false },
+  { name: 'Lost', position: 8, probability: 0, color: '#DC2626', isWon: false, isLost: true },
 ];
 
 async function buildAuthUserDTO(userId: string) {

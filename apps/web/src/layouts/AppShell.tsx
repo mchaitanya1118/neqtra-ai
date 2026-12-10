@@ -26,6 +26,7 @@ import {
 } from 'lucide-react';
 import { useAuthStore } from '../store/auth';
 import { api } from '../lib/api';
+import { useRealtimeEvents } from '../hooks/useRealtimeEvents';
 import { CommandPalette } from '../components/ui/CommandPalette';
 import { Badge } from '../components/ui/Primitives';
 
@@ -35,6 +36,7 @@ const NAV_SECTIONS = [
     items: [
       { to: '/app', label: 'Overview', icon: LayoutDashboard, end: true },
       { to: '/app/inbox', label: 'Unified Inbox', icon: Inbox },
+      { to: '/app/contacts', label: 'Contacts', icon: Users },
       { to: '/app/leads', label: 'Leads CRM', icon: Users },
       { to: '/app/pipeline', label: 'Pipeline', icon: Kanban },
     ],
@@ -77,6 +79,8 @@ export function AppShell() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [cmdOpen, setCmdOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
+
+  useRealtimeEvents();
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
