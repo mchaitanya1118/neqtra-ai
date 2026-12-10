@@ -19,6 +19,9 @@ import { inboxRouter } from './modules/inbox/inbox.routes.js';
 import { teamRouter } from './modules/team/team.routes.js';
 import { aiRouter } from './modules/ai/ai.routes.js';
 import { knowledgeRouter } from './modules/knowledge/knowledge.routes.js';
+import { integrationsRouter } from './modules/integrations/integrations.routes.js';
+import { webhooksRouter } from './modules/webhooks/webhooks.routes.js';
+import { meetingsRouter } from './modules/meetings/meetings.routes.js';
 import { eventsRouter } from './lib/realtime.js';
 
 export function createApp() {
@@ -96,6 +99,9 @@ export function createApp() {
   app.use('/api/v1/team', teamRouter);
   app.use('/api/v1/ai', aiRouter);
   app.use('/api/v1/knowledge', knowledgeRouter);
+  app.use('/api/v1/integrations', integrationsRouter);
+  app.use('/api/v1/webhooks', webhooksRouter);
+  app.use('/api/v1/meetings', meetingsRouter);
   app.use('/api/v1/events', eventsRouter);
 
   // 404 handler

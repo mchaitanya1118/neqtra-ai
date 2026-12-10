@@ -24,6 +24,8 @@ import { PipelinePage } from './pages/app/PipelinePage';
 import { TeamPage } from './pages/app/TeamPage';
 import { AgentsPage } from './pages/app/AgentsPage';
 import { KnowledgePage } from './pages/app/KnowledgePage';
+import { IntegrationsHubPage } from './pages/app/IntegrationsHubPage';
+import { MeetingsPage } from './pages/app/MeetingsPage';
 import { ModuleStagePage } from './pages/app/ModuleStagePage';
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
@@ -79,26 +81,8 @@ export function App() {
           <Route path="team" element={<TeamPage />} />
           <Route path="agents" element={<AgentsPage />} />
           <Route path="knowledge" element={<KnowledgePage />} />
-          <Route
-            path="integrations"
-            element={
-              <ModuleStagePage
-                title="Integrations"
-                stage="Stage 4"
-                description="Encrypted OAuth and API adapters for email, calendars, CRMs, and messaging."
-              />
-            }
-          />
-          <Route
-            path="meetings"
-            element={
-              <ModuleStagePage
-                title="Meetings & Calendar"
-                stage="Stage 4"
-                description="Availability checking and provider-confirmed meeting booking."
-              />
-            }
-          />
+          <Route path="integrations" element={<IntegrationsHubPage />} />
+          <Route path="meetings" element={<MeetingsPage />} />
           <Route
             path="automations"
             element={

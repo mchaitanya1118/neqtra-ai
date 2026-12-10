@@ -98,8 +98,20 @@ enum IntegrationProvider {
 enum ConnectionStatus {
   DISCONNECTED
   AWAITING_CREDENTIALS
+  CONNECTING
   CONNECTED
+  SYNCING
+  EXPIRED
+  REQUIRES_REAUTH
+  DISABLED
   ERROR
+}
+
+enum ConflictPolicy {
+  NEQTRA_WINS
+  EXTERNAL_WINS
+  LATEST_WINS
+  MANUAL
 }
 
 enum ConversationStatus {
@@ -927,11 +939,230 @@ model Integration {
 
   workspace     Workspace               @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   credentials   IntegrationCredential[]
+  accounts      IntegrationAccount[]
+  permissions   IntegrationPermission[]
+  syncStates    IntegrationSyncState[]
+  syncJobs      IntegrationSyncJob[]
+  logs          IntegrationLog[]
+  oauthTokens   OAuthToken[]
+  fieldMappings FieldMapping[]
+  conflicts     SyncConflict[]
   emailAccounts EmailAccount[]
   webhookEvents WebhookEvent[]
 
   @@index([organizationId, workspaceId])
   @@index([workspaceId, provider])
+}
+
+model IntegrationAccount {
+  id                String   @id @default(uuid()) @db.Uuid
+  organizationId    String   @db.Uuid
+  workspaceId       String   @db.Uuid
+  integrationId     String   @db.Uuid
+  externalAccountId String
+  accountEmail      String?
+  accountName       String?
+  metadata          Json?
+  isPrimary         Boolean  @default(true)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  integration Integration @relation(fields: [integrationId], references: [id], onDelete: Cascade)
+
+  @@unique([integrationId, externalAccountId])
+  @@index([organizationId, workspaceId])
+}
+
+model IntegrationPermission {
+  id            String   @id @default(uuid()) @db.Uuid
+  integrationId String   @db.Uuid
+  scope         String
+  granted       Boolean  @default(true)
+  createdAt     DateTime @default(now())
+
+  integration Integration @relation(fields: [integrationId], references: [id], onDelete: Cascade)
+
+  @@unique([integrationId, scope])
+}
+
+model OAuthState {
+  id             String              @id @default(uuid()) @db.Uuid
+  organizationId String              @db.Uuid
+  workspaceId    String              @db.Uuid
+  userId         String              @db.Uuid
+  provider       IntegrationProvider
+  stateToken     String              @unique
+  codeVerifier   String?
+  redirectUri    String
+  expiresAt      DateTime
+  consumedAt     DateTime?
+  createdAt      DateTime            @default(now())
+
+  @@index([organizationId, provider])
+}
+
+model OAuthToken {
+  id                    String    @id @default(uuid()) @db.Uuid
+  organizationId        String    @db.Uuid
+  integrationId         String    @db.Uuid
+  encryptedAccessToken  String
+  encryptedRefreshToken String?
+  tokenType             String    @default("Bearer")
+  scope                 String?
+  expiresAt             DateTime?
+  keyVersion            Int       @default(1)
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+
+  integration Integration @relation(fields: [integrationId], references: [id], onDelete: Cascade)
+
+  @@index([integrationId])
+}
+
+model IntegrationSyncState {
+  id             String    @id @default(uuid()) @db.Uuid
+  organizationId String    @db.Uuid
+  workspaceId    String    @db.Uuid
+  integrationId  String    @db.Uuid
+  resourceType   String
+  cursor         String?
+  lastSyncedAt   DateTime?
+  lastError      String?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  integration Integration @relation(fields: [integrationId], references: [id], onDelete: Cascade)
+
+  @@unique([integrationId, resourceType])
+}
+
+model IntegrationSyncJob {
+  id             String          @id @default(uuid()) @db.Uuid
+  organizationId String          @db.Uuid
+  workspaceId    String          @db.Uuid
+  integrationId  String          @db.Uuid
+  provider       IntegrationProvider
+  jobType        String
+  attemptCount   Int             @default(1)
+  status         ExecutionStatus @default(PENDING)
+  startedAt      DateTime?
+  endedAt        DateTime?
+  summary        Json?
+  errorMessage   String?
+  createdAt      DateTime        @default(now())
+
+  integration Integration @relation(fields: [integrationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, workspaceId, createdAt])
+  @@index([integrationId, status])
+}
+
+model IntegrationLog {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @db.Uuid
+  workspaceId    String   @db.Uuid
+  integrationId  String   @db.Uuid
+  level          String   @default("info")
+  action         String
+  message        String
+  metadata       Json?
+  createdAt      DateTime @default(now())
+
+  integration Integration @relation(fields: [integrationId], references: [id], onDelete: Cascade)
+
+  @@index([integrationId, createdAt])
+}
+
+model WebhookEndpoint {
+  id              String   @id @default(uuid()) @db.Uuid
+  organizationId  String   @db.Uuid
+  workspaceId     String   @db.Uuid
+  url             String
+  description     String?
+  encryptedSecret String
+  subscribedEvents String[] @default([])
+  timeoutMs       Int      @default(10000)
+  isEnabled       Boolean  @default(true)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  deliveries WebhookDelivery[]
+
+  @@index([organizationId, workspaceId])
+}
+
+model WebhookDelivery {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @db.Uuid
+  endpointId     String   @db.Uuid
+  eventType      String
+  idempotencyKey String   @unique
+  payload        Json
+  statusCode     Int?
+  responseBody   String?
+  attemptCount   Int      @default(1)
+  success        Boolean  @default(false)
+  deliveredAt    DateTime?
+  createdAt      DateTime @default(now())
+
+  endpoint WebhookEndpoint @relation(fields: [endpointId], references: [id], onDelete: Cascade)
+
+  @@index([endpointId, createdAt])
+}
+
+model ExternalRecordMapping {
+  id             String              @id @default(uuid()) @db.Uuid
+  organizationId String              @db.Uuid
+  workspaceId    String              @db.Uuid
+  integrationId  String              @db.Uuid
+  provider       IntegrationProvider
+  entityType     String
+  internalId     String              @db.Uuid
+  externalId     String
+  lastOrigin     String              @default("neqtra")
+  lastSyncedAt   DateTime            @default(now())
+  createdAt      DateTime            @default(now())
+  updatedAt      DateTime            @updatedAt
+
+  @@unique([integrationId, entityType, externalId])
+  @@index([organizationId, internalId])
+}
+
+model FieldMapping {
+  id             String         @id @default(uuid()) @db.Uuid
+  organizationId String         @db.Uuid
+  workspaceId    String         @db.Uuid
+  integrationId  String         @db.Uuid
+  entityType     String         @default("contact")
+  internalField  String
+  externalField  String
+  syncDirection  String         @default("bidirectional")
+  conflictPolicy ConflictPolicy @default(LATEST_WINS)
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+
+  integration Integration @relation(fields: [integrationId], references: [id], onDelete: Cascade)
+
+  @@unique([integrationId, entityType, internalField])
+}
+
+model SyncConflict {
+  id              String         @id @default(uuid()) @db.Uuid
+  organizationId  String         @db.Uuid
+  workspaceId     String         @db.Uuid
+  integrationId   String         @db.Uuid
+  entityType      String
+  internalId      String         @db.Uuid
+  externalId      String
+  internalPayload Json
+  externalPayload Json
+  resolution      ConflictPolicy @default(MANUAL)
+  resolvedAt      DateTime?
+  createdAt       DateTime       @default(now())
+
+  integration Integration @relation(fields: [integrationId], references: [id], onDelete: Cascade)
+
+  @@index([integrationId, resolvedAt])
 }
 
 model IntegrationCredential {

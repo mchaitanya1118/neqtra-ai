@@ -182,5 +182,35 @@ export const openApiSpec = {
     '/knowledge/retrieve': {
       post: { summary: 'Test tenant-isolated RAG semantic retrieval', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Ranked citations' } } },
     },
+    '/integrations/catalog': {
+      get: { summary: 'List all supported integration providers and capability matrices', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Provider catalog' } } },
+    },
+    '/integrations': {
+      get: { summary: 'List workspace integrations, accounts, sync jobs, and logs', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Integrations' } } },
+    },
+    '/integrations/{provider}/connect': {
+      post: { summary: 'Start OAuth 2.0 + PKCE flow or save encrypted provider credentials', security: [{ bearerAuth: [] }], responses: { '201': { description: 'OAuth URL or saved integration' } } },
+    },
+    '/integrations/{id}/test': {
+      post: { summary: 'Execute real provider connection test and update status honestly', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Connection test result' } } },
+    },
+    '/integrations/{id}/sync': {
+      post: { summary: 'Run tracked incremental sync job (Gmail/Outlook/CRM)', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Sync job' } } },
+    },
+    '/integrations/{id}/mappings': {
+      get: { summary: 'Get CRM field mappings and conflict policies', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Mappings' } } },
+      patch: { summary: 'Update CRM field mappings and conflict policies', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Updated mappings' } } },
+    },
+    '/webhooks': {
+      get: { summary: 'List signed outgoing webhook endpoints and recent deliveries', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Endpoints' } } },
+      post: { summary: 'Create webhook endpoint with generated HMAC-SHA256 signing secret', security: [{ bearerAuth: [] }], responses: { '201': { description: 'Created endpoint' } } },
+    },
+    '/meetings': {
+      get: { summary: 'List workspace meetings', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Meetings' } } },
+      post: { summary: 'Schedule meeting with double-booking prevention and idempotency', security: [{ bearerAuth: [] }], responses: { '201': { description: 'Meeting created' } } },
+    },
+    '/meetings/availability': {
+      get: { summary: 'Retrieve non-overlapping availability slots for a date', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Availability slots' } } },
+    },
   },
 };

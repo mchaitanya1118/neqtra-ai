@@ -13,6 +13,7 @@
   "dependencies": {
     "@neqtra/ai-engine": "*",
     "@neqtra/database": "*",
+    "@neqtra/integrations": "*",
     "@neqtra/shared": "*",
     "@neqtra/types": "*",
     "cookie-parser": "^1.4.7",
