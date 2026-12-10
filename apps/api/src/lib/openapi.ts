@@ -137,5 +137,50 @@ export const openApiSpec = {
     '/events/stream': {
       get: { summary: 'Authenticated tenant-scoped Server-Sent Events stream', security: [{ bearerAuth: [] }], responses: { '200': { description: 'SSE stream' } } },
     },
+    '/ai/providers': {
+      get: { summary: 'List AI providers & capability metadata (credentials never exposed)', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Providers' } } },
+      post: { summary: 'Add or update encrypted organization AI provider credentials', security: [{ bearerAuth: [] }], responses: { '201': { description: 'Provider saved' } } },
+    },
+    '/ai/providers/{id}/test': {
+      post: { summary: 'Test live connectivity against configured AI provider', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Connection test result' } } },
+    },
+    '/ai/agents': {
+      get: { summary: 'List workspace AI agents', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Agents' } } },
+      post: { summary: 'Create AI agent with version 1 snapshot and execution policy', security: [{ bearerAuth: [] }], responses: { '201': { description: 'Agent created' } } },
+    },
+    '/ai/agents/{id}/test': {
+      post: { summary: 'Run isolated Agent Playground test (no real customer messages)', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Playground response' } } },
+    },
+    '/ai/agents/{id}/activate': {
+      post: { summary: 'Activate tested AI agent for production', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Activated' } } },
+    },
+    '/ai/classify': {
+      post: { summary: 'Classify customer message intent, sentiment, priority, and safety', security: [{ bearerAuth: [] }], responses: { '201': { description: 'Classification result' } } },
+    },
+    '/ai/replies/generate': {
+      post: { summary: 'Generate RAG-grounded contextual reply with execution-mode governance', security: [{ bearerAuth: [] }], responses: { '201': { description: 'Draft / approval / dispatch result' } } },
+    },
+    '/ai/approvals': {
+      get: { summary: 'List Approval Center requests', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Approvals' } } },
+    },
+    '/ai/approvals/{id}/approve': {
+      post: { summary: 'Approve or edit-and-approve an AI reply with auditable decision', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Approved' } } },
+    },
+    '/ai/approvals/{id}/reject': {
+      post: { summary: 'Reject an AI reply with audit reason', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Rejected' } } },
+    },
+    '/ai/usage': {
+      get: { summary: 'Get AI token usage and estimated/actual costs', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Usage summary' } } },
+    },
+    '/ai/tools': {
+      get: { summary: 'List allowlisted AI tools', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Tools' } } },
+    },
+    '/knowledge/documents': {
+      get: { summary: 'List tenant-isolated RAG knowledge documents', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Documents' } } },
+      post: { summary: 'Ingest, chunk, and embed knowledge document', security: [{ bearerAuth: [] }], responses: { '201': { description: 'Document ready' } } },
+    },
+    '/knowledge/retrieve': {
+      post: { summary: 'Test tenant-isolated RAG semantic retrieval', security: [{ bearerAuth: [] }], responses: { '200': { description: 'Ranked citations' } } },
+    },
   },
 };

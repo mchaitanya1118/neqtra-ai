@@ -134,11 +134,19 @@ async function main() {
   ];
 
   for (const p of providers) {
-    const provider = await prisma.aIProvider.upsert({
-      where: { type: p.type },
-      update: { name: p.name, isDefault: Boolean(p.isDefault) },
-      create: { type: p.type, name: p.name, isDefault: Boolean(p.isDefault) },
+    let provider = await prisma.aIProvider.findFirst({
+      where: { organizationId: null, type: p.type },
     });
+    if (provider) {
+      provider = await prisma.aIProvider.update({
+        where: { id: provider.id },
+        data: { name: p.name, isDefault: Boolean(p.isDefault) },
+      });
+    } else {
+      provider = await prisma.aIProvider.create({
+        data: { organizationId: null, type: p.type, name: p.name, isDefault: Boolean(p.isDefault) },
+      });
+    }
 
     for (const m of p.models) {
       await prisma.aIModel.upsert({
@@ -147,6 +155,32 @@ async function main() {
         create: { ...m, providerId: provider.id },
       });
     }
+  }
+
+  // 2b. Seed allowlisted AI Tools registry
+  const aiTools = [
+    { key: 'get_lead_details', name: 'Get Lead Details', description: 'Retrieve tenant-scoped lead and contact profile.', requiredPermission: 'leads:read', requiresApproval: false },
+    { key: 'update_lead_status', name: 'Update Lead Status', description: 'Update lead status or pipeline stage.', requiredPermission: 'leads:write', requiresApproval: false },
+    { key: 'add_lead_note', name: 'Add Lead Note', description: 'Append an internal note to a lead record.', requiredPermission: 'leads:write', requiresApproval: false },
+    { key: 'assign_conversation', name: 'Assign Conversation', description: 'Assign a conversation to a sales team member.', requiredPermission: 'inbox:assign', requiresApproval: false },
+    { key: 'create_followup_task', name: 'Create Follow-up Task', description: 'Schedule a follow-up reminder for a lead.', requiredPermission: 'leads:write', requiresApproval: false },
+    { key: 'search_knowledge', name: 'Search Approved Knowledge', description: 'Retrieve relevant chunks from tenant RAG knowledge base.', requiredPermission: 'knowledge:read', requiresApproval: false },
+    { key: 'check_calendar_availability', name: 'Check Calendar Availability', description: 'Check connected calendar provider free slots.', requiredPermission: 'meetings:read', requiresApproval: false },
+    { key: 'create_meeting', name: 'Create Meeting', description: 'Book a verified calendar meeting (requires connected calendar).', requiredPermission: 'meetings:write', requiresApproval: true },
+    { key: 'send_email', name: 'Send Email', description: 'Dispatch an outbound email via connected channel.', requiredPermission: 'inbox:reply', requiresApproval: true },
+    { key: 'escalate_conversation', name: 'Escalate Conversation', description: 'Escalate conversation to human sales manager.', requiredPermission: 'inbox:reply', requiresApproval: false },
+  ];
+
+  for (const t of aiTools) {
+    await prisma.aITool.upsert({
+      where: { key: t.key },
+      update: { name: t.name, description: t.description, requiredPermission: t.requiredPermission, requiresApproval: t.requiresApproval },
+      create: {
+        ...t,
+        inputSchema: { type: 'object', additionalProperties: true },
+        outputSchema: { type: 'object', additionalProperties: true },
+      },
+    });
   }
 
   // 3. Seed Roles

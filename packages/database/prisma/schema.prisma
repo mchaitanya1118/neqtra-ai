@@ -67,6 +67,7 @@ enum AgentExecutionMode {
 
 enum AgentStatus {
   DRAFT
+  TESTING
   ACTIVE
   PAUSED
   ARCHIVED
@@ -132,6 +133,8 @@ enum IntentCategory {
   UNSUBSCRIBE
   COMPLAINT
   EXISTING_CUSTOMER
+  PARTNERSHIP_INQUIRY
+  TECHNICAL_QUESTION
   UNKNOWN
 }
 
@@ -139,6 +142,7 @@ enum Sentiment {
   POSITIVE
   NEUTRAL
   NEGATIVE
+  MIXED
 }
 
 enum Priority {
@@ -146,6 +150,7 @@ enum Priority {
   MEDIUM
   HIGH
   URGENT
+  CRITICAL
 }
 
 enum MessageDirection {
@@ -468,31 +473,47 @@ model UsageRecord {
 // ============================================================================
 
 model AIProvider {
-  id          String         @id @default(uuid()) @db.Uuid
-  name        String
-  type        AIProviderType @unique
-  baseUrl     String?
-  isEnabled   Boolean        @default(true)
-  isDefault   Boolean        @default(false)
-  config      Json?
-  createdAt   DateTime       @default(now())
-  updatedAt   DateTime       @updatedAt
+  id                 String           @id @default(uuid()) @db.Uuid
+  organizationId     String?          @db.Uuid
+  name               String
+  type               AIProviderType
+  baseUrl            String?
+  encryptedApiKey    String?
+  defaultModelKey    String?
+  fallbackModelKey   String?
+  timeoutMs          Int              @default(30000)
+  maxTokensLimit     Int              @default(4096)
+  defaultTemperature Float            @default(0.3)
+  status             ConnectionStatus @default(AWAITING_CREDENTIALS)
+  lastTestedAt       DateTime?
+  lastError          String?
+  isEnabled          Boolean          @default(true)
+  isDefault          Boolean          @default(false)
+  config             Json?
+  createdAt          DateTime         @default(now())
+  updatedAt          DateTime         @updatedAt
 
   models AIModel[]
+
+  @@unique([organizationId, type])
+  @@index([organizationId])
 }
 
 model AIModel {
-  id                  String   @id @default(uuid()) @db.Uuid
-  providerId          String   @db.Uuid
-  modelKey            String
-  displayName         String
-  contextWindow       Int      @default(128000)
-  inputCostPer1MTokens  Float  @default(0)
-  outputCostPer1MTokens Float  @default(0)
-  supportsJsonMode    Boolean  @default(true)
-  isEnabled           Boolean  @default(true)
-  createdAt           DateTime @default(now())
-  updatedAt           DateTime @updatedAt
+  id                    String   @id @default(uuid()) @db.Uuid
+  providerId            String   @db.Uuid
+  modelKey              String
+  displayName           String
+  contextWindow         Int      @default(128000)
+  maxOutputTokens       Int      @default(4096)
+  inputCostPer1MTokens  Float    @default(0)
+  outputCostPer1MTokens Float    @default(0)
+  supportsJsonMode      Boolean  @default(true)
+  supportsTools         Boolean  @default(true)
+  supportsEmbeddings    Boolean  @default(false)
+  isEnabled             Boolean  @default(true)
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
 
   provider AIProvider @relation(fields: [providerId], references: [id], onDelete: Cascade)
   agents   AIAgent[]
@@ -508,9 +529,13 @@ model AIAgent {
   name           String
   description    String?
   avatarUrl      String?
+  category       String             @default("sales")
   type           AgentType          @default(SALES_REPLY)
   executionMode  AgentExecutionMode @default(APPROVAL_REQUIRED)
   status         AgentStatus        @default(DRAFT)
+  currentVersion Int                @default(1)
+  dailyBudgetUsd Float              @default(10)
+  testedAt       DateTime?
   deletedAt      DateTime?
   createdAt      DateTime           @default(now())
   updatedAt      DateTime           @updatedAt
@@ -518,32 +543,287 @@ model AIAgent {
   workspace      Workspace            @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   model          AIModel?             @relation(fields: [modelId], references: [id], onDelete: SetNull)
   configuration  AgentConfiguration?
+  versions       AgentVersion[]
   knowledgeBases AgentKnowledgeBase[]
   executions     AgentExecution[]
   approvals      ApprovalRequest[]
+  testSessions   AgentTestSession[]
+  replyDrafts    AIReplyDraft[]
+  policies       AIExecutionPolicy[]
 
   @@index([organizationId, workspaceId])
   @@index([workspaceId, status])
 }
 
 model AgentConfiguration {
+  id                 String   @id @default(uuid()) @db.Uuid
+  agentId            String   @unique @db.Uuid
+  businessPurpose    String?
+  systemInstructions String
+  communicationStyle String   @default("professional")
+  tone               String   @default("professional")
+  supportedLanguages String[] @default(["en"])
+  connectedChannels  String[] @default([])
+  temperature        Float    @default(0.3)
+  maxOutputTokens    Int      @default(800)
+  maxMessageLength   Int      @default(1500)
+  fallbackModelKey   String?
+  workingHours       Json?
+  automationRules    Json?
+  escalationRules    Json?
+  approvalSettings   Json?
+  maxDailyActions    Int      @default(100)
+  promptVersion      Int      @default(1)
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  agent AIAgent @relation(fields: [agentId], references: [id], onDelete: Cascade)
+}
+
+model AgentVersion {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @db.Uuid
+  agentId        String   @db.Uuid
+  version        Int
+  snapshot       Json
+  createdById    String?  @db.Uuid
+  createdAt      DateTime @default(now())
+
+  agent AIAgent @relation(fields: [agentId], references: [id], onDelete: Cascade)
+
+  @@unique([agentId, version])
+  @@index([organizationId, agentId])
+}
+
+model AIClassification {
+  id                  String         @id @default(uuid()) @db.Uuid
+  organizationId      String         @db.Uuid
+  workspaceId         String         @db.Uuid
+  conversationId      String?        @db.Uuid
+  messageId           String?        @db.Uuid
+  intent              IntentCategory
+  sentiment           Sentiment
+  priority            Priority       @default(MEDIUM)
+  confidence          Float          @default(0.5)
+  entities            Json?
+  summary             String
+  recommendedAction   String
+  requiresHumanReview Boolean        @default(true)
+  providerType        AIProviderType
+  modelKey            String
+  createdAt           DateTime       @default(now())
+
+  @@index([organizationId, workspaceId, createdAt])
+  @@index([conversationId])
+}
+
+model LeadScoreHistory {
+  id               String   @id @default(uuid()) @db.Uuid
+  organizationId   String   @db.Uuid
+  workspaceId      String   @db.Uuid
+  leadId           String   @db.Uuid
+  score            Int
+  band             String
+  breakdown        Json
+  reason           String
+  confidence       Float    @default(0.7)
+  isManualOverride Boolean  @default(false)
+  actorId          String?  @db.Uuid
+  createdAt        DateTime @default(now())
+
+  @@index([organizationId, workspaceId, leadId, createdAt])
+}
+
+model AIReplyDraft {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @db.Uuid
+  workspaceId    String   @db.Uuid
+  conversationId String   @db.Uuid
+  agentId        String?  @db.Uuid
+  draftText      String
+  tone           String   @default("professional")
+  version        Int      @default(1)
+  status         String   @default("DRAFT")
+  citations      Json?
+  metadata       Json?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  agent AIAgent? @relation(fields: [agentId], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, workspaceId, conversationId])
+}
+
+model ApprovalDecision {
+  id                String         @id @default(uuid()) @db.Uuid
+  organizationId    String         @db.Uuid
+  approvalRequestId String         @db.Uuid
+  decision          ApprovalStatus
+  reviewerId        String         @db.Uuid
+  editedText        String?
+  reason            String?
+  createdAt         DateTime       @default(now())
+
+  approvalRequest ApprovalRequest @relation(fields: [approvalRequestId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, approvalRequestId])
+}
+
+model AITool {
+  id                 String   @id @default(uuid()) @db.Uuid
+  key                String   @unique
+  name               String
+  description        String
+  inputSchema        Json
+  outputSchema       Json
+  requiredPermission String
+  requiresApproval   Boolean  @default(false)
+  rateLimitPerMin    Int      @default(30)
+  timeoutMs          Int      @default(10000)
+  isEnabled          Boolean  @default(true)
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  executions ToolExecution[]
+}
+
+model ToolExecution {
+  id             String          @id @default(uuid()) @db.Uuid
+  organizationId String          @db.Uuid
+  workspaceId    String          @db.Uuid
+  toolId         String          @db.Uuid
+  agentId        String?         @db.Uuid
+  actorId        String?         @db.Uuid
+  input          Json
+  output         Json?
+  status         ExecutionStatus @default(COMPLETED)
+  durationMs     Int             @default(0)
+  errorMessage   String?
+  createdAt      DateTime        @default(now())
+
+  tool AITool @relation(fields: [toolId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, workspaceId, createdAt])
+}
+
+model PromptTemplate {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @db.Uuid
+  workspaceId    String?  @db.Uuid
+  name           String
+  category       String
+  description    String?
+  activeVersion  Int      @default(1)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  versions PromptVersion[]
+
+  @@index([organizationId])
+}
+
+model PromptVersion {
+  id         String   @id @default(uuid()) @db.Uuid
+  templateId String   @db.Uuid
+  version    Int
+  content    String
+  variables  String[] @default([])
+  createdAt  DateTime @default(now())
+
+  template PromptTemplate @relation(fields: [templateId], references: [id], onDelete: Cascade)
+
+  @@unique([templateId, version])
+}
+
+model AgentTestSession {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @db.Uuid
+  workspaceId    String   @db.Uuid
+  agentId        String   @db.Uuid
+  title          String   @default("Playground Session")
+  createdById    String   @db.Uuid
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  agent    AIAgent            @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  messages AgentTestMessage[]
+
+  @@index([organizationId, agentId, createdAt])
+}
+
+model AgentTestMessage {
+  id              String   @id @default(uuid()) @db.Uuid
+  sessionId       String   @db.Uuid
+  role            String
+  content         String
+  classification  Json?
+  leadScore       Json?
+  tokenUsage      Json?
+  estimatedCostUsd Float   @default(0)
+  safetyFlags     Json?
+  createdAt       DateTime @default(now())
+
+  session AgentTestSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@index([sessionId, createdAt])
+}
+
+model AIUsageRecord {
+  id               String         @id @default(uuid()) @db.Uuid
+  organizationId   String         @db.Uuid
+  workspaceId      String?        @db.Uuid
+  agentId          String?        @db.Uuid
+  userId           String?        @db.Uuid
+  providerType     AIProviderType
+  modelKey         String
+  requestType      String
+  inputTokens      Int            @default(0)
+  outputTokens     Int            @default(0)
+  cachedTokens     Int            @default(0)
+  actualCostUsd    Float?
+  estimatedCostUsd Float          @default(0)
+  latencyMs        Int            @default(0)
+  success          Boolean        @default(true)
+  errorMessage     String?
+  createdAt        DateTime       @default(now())
+
+  @@index([organizationId, createdAt])
+  @@index([workspaceId, createdAt])
+  @@index([agentId, createdAt])
+}
+
+model AIUsageBudget {
+  id              String   @id @default(uuid()) @db.Uuid
+  organizationId  String   @db.Uuid
+  workspaceId     String?  @db.Uuid
+  agentId         String?  @db.Uuid
+  dailyLimitUsd   Float    @default(25)
+  monthlyLimitUsd Float    @default(500)
+  alertThreshold  Float    @default(0.8)
+  hardThrottle    Boolean  @default(true)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@index([organizationId, workspaceId])
+}
+
+model AIExecutionPolicy {
   id                  String   @id @default(uuid()) @db.Uuid
-  agentId             String   @unique @db.Uuid
-  businessPurpose     String?
-  systemInstructions  String
-  tone                String   @default("professional")
-  supportedLanguages  String[] @default(["en"])
-  connectedChannels   String[] @default([])
-  workingHours        Json?
-  automationRules     Json?
-  escalationRules     Json?
-  approvalSettings    Json?
-  maxDailyActions     Int      @default(100)
-  promptVersion       Int      @default(1)
+  organizationId      String   @db.Uuid
+  workspaceId         String   @db.Uuid
+  agentId             String   @db.Uuid
+  allowlistedTools    String[] @default(["get_lead_details", "search_knowledge", "add_lead_note"])
+  confidenceThreshold Float    @default(0.75)
+  suppressOnOptOut    Boolean  @default(true)
+  escalateComplaints  Boolean  @default(true)
+  maxAutonomousPerDay Int      @default(50)
   createdAt           DateTime @default(now())
   updatedAt           DateTime @updatedAt
 
   agent AIAgent @relation(fields: [agentId], references: [id], onDelete: Cascade)
+
+  @@unique([agentId])
+  @@index([organizationId, workspaceId])
 }
 
 model AgentKnowledgeBase {
@@ -1089,10 +1369,11 @@ model ApprovalRequest {
   createdAt       DateTime       @default(now())
   updatedAt       DateTime       @updatedAt
 
-  workspace    Workspace    @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
-  agent        AIAgent?     @relation(fields: [agentId], references: [id], onDelete: SetNull)
-  reviewedBy   User?        @relation("ApprovalReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
+  workspace    Workspace          @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  conversation Conversation       @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  agent        AIAgent?           @relation(fields: [agentId], references: [id], onDelete: SetNull)
+  reviewedBy   User?              @relation("ApprovalReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
+  decisions    ApprovalDecision[]
 
   @@index([organizationId, workspaceId, status])
 }

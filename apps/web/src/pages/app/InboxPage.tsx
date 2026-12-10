@@ -242,6 +242,31 @@ export function InboxPage() {
     },
   });
 
+  const generateAiReplyMutation = useMutation({
+    mutationFn: () =>
+      api.post<{
+        draft: { draftText: string };
+        autonomousOutcome: string;
+      }>('/ai/replies/generate', { conversationId: activeConversationId }),
+    onSuccess: (res) => {
+      setDraftText(res.draft.draftText);
+      setComposerMode('reply');
+      queryClient.invalidateQueries({ queryKey: ['conversation', activeConversationId] });
+      queryClient.invalidateQueries({ queryKey: ['conversations'] });
+      pushToast({
+        title: `AI Reply generated (${res.autonomousOutcome.replace(/_/g, ' ')})`,
+        variant: 'success',
+      });
+    },
+    onError: (err) => {
+      pushToast({
+        title: 'AI Reply failed',
+        description: err instanceof ApiClientError ? err.message : 'Configure an AI provider in AI Agents → Providers',
+        variant: 'warning',
+      });
+    },
+  });
+
   const detail = detailQuery.data;
 
   return (
@@ -541,12 +566,22 @@ export function InboxPage() {
                     )}
                   </div>
 
-                  {/* Stage 3 AI Response Preview Placeholder */}
-                  <div className="px-4 py-2 bg-[#F8F9FB] border-t border-[#E5E7EB] flex items-center gap-2 text-[11px] text-[#4B5563]">
-                    <Bot className="h-3.5 w-3.5 text-[#6B7280] shrink-0" />
-                    <span>
-                      <strong>AI Response Preview (Stage 3):</strong> {detail.aiPreview.message}
+                  {/* Live Stage 3 AI Reply Generation Bar */}
+                  <div className="px-4 py-2 bg-[#F8F9FB] border-t border-[#E5E7EB] flex items-center justify-between gap-2 text-[11px] text-[#4B5563]">
+                    <span className="flex items-center gap-2">
+                      <Bot className="h-3.5 w-3.5 text-[#111827] shrink-0" />
+                      <span>
+                        <strong>AI Sales Intelligence:</strong> Generate RAG-grounded reply & classify intent
+                      </span>
                     </span>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      loading={generateAiReplyMutation.isPending}
+                      onClick={() => generateAiReplyMutation.mutate()}
+                    >
+                      Generate AI Reply
+                    </Button>
                   </div>
 
                   {/* Composer */}

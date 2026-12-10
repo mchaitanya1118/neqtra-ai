@@ -22,6 +22,8 @@ import { LeadsPage } from './pages/app/LeadsPage';
 import { LeadDetailsPage } from './pages/app/LeadDetailsPage';
 import { PipelinePage } from './pages/app/PipelinePage';
 import { TeamPage } from './pages/app/TeamPage';
+import { AgentsPage } from './pages/app/AgentsPage';
+import { KnowledgePage } from './pages/app/KnowledgePage';
 import { ModuleStagePage } from './pages/app/ModuleStagePage';
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
@@ -75,26 +77,8 @@ export function App() {
           <Route path="leads/:id" element={<LeadDetailsPage />} />
           <Route path="pipeline" element={<PipelinePage />} />
           <Route path="team" element={<TeamPage />} />
-          <Route
-            path="agents"
-            element={
-              <ModuleStagePage
-                title="AI Agents & Playground"
-                stage="Stage 3"
-                description="Build, simulate, and deploy specialized sales agents across 3 execution modes."
-              />
-            }
-          />
-          <Route
-            path="knowledge"
-            element={
-              <ModuleStagePage
-                title="Knowledge Base (RAG)"
-                stage="Stage 3"
-                description="Tenant-isolated document ingestion, chunking, embeddings, and retrieval testing."
-              />
-            }
-          />
+          <Route path="agents" element={<AgentsPage />} />
+          <Route path="knowledge" element={<KnowledgePage />} />
           <Route
             path="integrations"
             element={

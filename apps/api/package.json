@@ -11,6 +11,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@neqtra/ai-engine": "*",
     "@neqtra/database": "*",
     "@neqtra/shared": "*",
     "@neqtra/types": "*",
