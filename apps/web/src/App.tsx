@@ -23,14 +23,17 @@ import { LeadDetailsPage } from './pages/app/LeadDetailsPage';
 import { PipelinePage } from './pages/app/PipelinePage';
 import { TeamPage } from './pages/app/TeamPage';
 import { AgentsPage } from './pages/app/AgentsPage';
+import { AgentSetupPage } from './pages/app/AgentSetupPage';
 import { KnowledgePage } from './pages/app/KnowledgePage';
 import { IntegrationsHubPage } from './pages/app/IntegrationsHubPage';
+import { MailboxesPage } from './pages/app/MailboxesPage';
 import { MeetingsPage } from './pages/app/MeetingsPage';
 import { AutomationPage } from './pages/app/AutomationPage';
 import { NotificationsPage } from './pages/app/NotificationsPage';
 import { AnalyticsPage } from './pages/app/AnalyticsPage';
 import { BillingPage } from './pages/app/BillingPage';
 import { ApiKeysPage } from './pages/app/ApiKeysPage';
+import { SetupWizardPage } from './pages/app/SetupWizardPage';
 import { SuperAdminPage } from './pages/admin/SuperAdminPage';
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
@@ -67,6 +70,16 @@ export function App() {
           <Route path="/register" element={<RegisterPage />} />
         </Route>
 
+        {/* Full-Page Inbox Agent Setup Wizard */}
+        <Route
+          path="/app/agents/new"
+          element={
+            <ProtectedRoute>
+              <AgentSetupPage />
+            </ProtectedRoute>
+          }
+        />
+
         {/* Authenticated Multi-Tenant SaaS Application */}
         <Route
           path="/app"
@@ -77,6 +90,7 @@ export function App() {
           }
         >
           <Route index element={<OverviewPage />} />
+          <Route path="setup" element={<SetupWizardPage />} />
           <Route path="settings" element={<SettingsPage />} />
           <Route path="inbox" element={<InboxPage />} />
           <Route path="contacts" element={<ContactsPage />} />
@@ -87,6 +101,7 @@ export function App() {
           <Route path="agents" element={<AgentsPage />} />
           <Route path="knowledge" element={<KnowledgePage />} />
           <Route path="integrations" element={<IntegrationsHubPage />} />
+          <Route path="mailboxes" element={<MailboxesPage />} />
           <Route path="meetings" element={<MeetingsPage />} />
           <Route path="automations" element={<AutomationPage />} />
           <Route path="analytics" element={<AnalyticsPage />} />

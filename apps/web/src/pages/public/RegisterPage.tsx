@@ -43,10 +43,10 @@ export function RegisterPage() {
       setSession(data);
       pushToast({
         title: 'Workspace created',
-        description: `Welcome to Neqtra AI, ${data.user.fullName}.`,
+        description: `Welcome to Neqtra AI, ${data.user.fullName}. Let's set up your first agent.`,
         variant: 'success',
       });
-      navigate('/app');
+      navigate('/app/setup');
     } catch (err) {
       setServerError(err instanceof ApiClientError ? err.message : 'Unable to create account');
     }

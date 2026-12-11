@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Bot,
@@ -13,6 +14,10 @@ import {
   Plus,
   Send,
   AlertTriangle,
+  MessageSquare,
+  LayoutGrid,
+  List,
+  Trash2,
 } from 'lucide-react';
 import { api, ApiClientError } from '../../lib/api';
 import { useAuthStore } from '../../store/auth';
@@ -88,12 +93,15 @@ interface PlaygroundResult {
 }
 
 export function AgentsPage() {
+  const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { activeOrgId, activeWorkspaceId } = useAuthStore();
   const pushToast = useToastStore((s) => s.push);
 
   const [tab, setTab] = useState<Tab>('agents');
+  const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
   const [createOpen, setCreateOpen] = useState(false);
+  const [agentToDelete, setAgentToDelete] = useState<AgentDTO | null>(null);
   const [newAgent, setNewAgent] = useState({
     name: 'AI Sales Reply Agent',
     type: 'SALES_REPLY',
@@ -199,6 +207,25 @@ export function AgentsPage() {
     },
   });
 
+  const deleteAgentMutation = useMutation({
+    mutationFn: (id: string) => api.delete(`/ai/agents/${id}`),
+    onSuccess: () => {
+      const deletedName = agentToDelete?.name;
+      setAgentToDelete(null);
+      queryClient.invalidateQueries({ queryKey: ['ai-agents'] });
+      pushToast({
+        title: deletedName ? `${deletedName} deleted` : 'Agent deleted',
+        variant: 'success',
+      });
+    },
+    onError: (err) =>
+      pushToast({
+        title: 'Delete failed',
+        description: err instanceof ApiClientError ? err.message : 'Could not delete agent',
+        variant: 'error',
+      }),
+  });
+
   const testAgentMutation = useMutation({
     mutationFn: () =>
       api.post<PlaygroundResult>(`/ai/agents/${playAgentId || agentsQuery.data?.[0]?.id}/test`, {
@@ -281,59 +308,108 @@ export function AgentsPage() {
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h1 className="text-xl font-display font-bold text-[#111827]">AI Intelligence & Agents</h1>
-          <p className="text-xs text-[#6B7280] mt-0.5">
-            Configure LLM providers, build versioned sales agents, test in the Playground, and govern approvals.
+          <h1 className="text-2xl font-display font-bold text-[#111827]">Your inbox agents</h1>
+          <p className="text-xs text-[#6B7280] mt-1 max-w-xl">
+            Create and manage AI agents that handle your inbox replies, book meetings, and engage
+            leads on autopilot
           </p>
         </div>
-        <Button size="sm" onClick={() => setCreateOpen(true)}>
-          <Plus className="h-3.5 w-3.5" /> Create Agent
-        </Button>
+        <button
+          type="button"
+          onClick={() => navigate('/app/agents/new')}
+          className="inline-flex items-center gap-2 h-10 px-5 rounded-full bg-[#111827] hover:bg-[#1F2937] text-white text-xs font-medium transition-colors shadow-sm"
+        >
+          <Plus className="h-3.5 w-3.5" /> Create new agent
+        </button>
       </div>
 
-      {/* Sub-navigation */}
-      <div className="flex items-center gap-1.5 border-b border-[#E5E7EB] overflow-x-auto pb-2">
-        {tabs.map((t) => {
-          const Icon = t.icon;
-          return (
+      {/* Sub-navigation + view toggle */}
+      <div className="flex items-center justify-between gap-3 border-b border-[#E5E7EB] pb-2">
+        <div className="flex items-center gap-1.5 overflow-x-auto">
+          {tabs.map((t) => {
+            const Icon = t.icon;
+            return (
+              <button
+                key={t.id}
+                onClick={() => setTab(t.id)}
+                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-colors ${
+                  tab === t.id
+                    ? 'bg-[#111827] text-white'
+                    : 'text-[#4B5563] hover:bg-[#F1F3F6] hover:text-[#111827]'
+                }`}
+              >
+                <Icon className="h-3.5 w-3.5" /> {t.label}
+              </button>
+            );
+          })}
+        </div>
+
+        {tab === 'agents' && (
+          <div className="hidden sm:flex items-center gap-1.5 shrink-0">
             <button
-              key={t.id}
-              onClick={() => setTab(t.id)}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-colors ${
-                tab === t.id
+              type="button"
+              onClick={() => setViewMode('grid')}
+              aria-label="Grid view"
+              className={`h-8 w-8 rounded-full flex items-center justify-center transition-colors ${
+                viewMode === 'grid'
                   ? 'bg-[#111827] text-white'
-                  : 'text-[#4B5563] hover:bg-[#F1F3F6] hover:text-[#111827]'
+                  : 'bg-white border border-[#E5E7EB] text-[#4B5563] hover:text-[#111827]'
               }`}
             >
-              <Icon className="h-3.5 w-3.5" /> {t.label}
+              <LayoutGrid className="h-3.5 w-3.5" />
             </button>
-          );
-        })}
+            <button
+              type="button"
+              onClick={() => setViewMode('list')}
+              aria-label="List view"
+              className={`h-8 w-8 rounded-full flex items-center justify-center transition-colors ${
+                viewMode === 'list'
+                  ? 'bg-[#111827] text-white'
+                  : 'bg-white border border-[#E5E7EB] text-[#4B5563] hover:text-[#111827]'
+              }`}
+            >
+              <List className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
       </div>
 
       {/* TAB 1: AGENTS */}
       {tab === 'agents' && (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+        <div
+          className={
+            viewMode === 'grid'
+              ? 'grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4'
+              : 'space-y-3'
+          }
+        >
           {agentsQuery.isLoading ? (
             <>
               <Skeleton className="h-44" />
               <Skeleton className="h-44" />
             </>
           ) : !agentsQuery.data?.length ? (
-            <Card className="col-span-full">
-              <EmptyState
-                icon={<Bot className="h-5 w-5" />}
-                title="No AI agents created yet"
-                description="Create your first sales agent from one of the 7 built-in templates and test it in the Playground before activation."
-                action={
-                  <Button size="sm" onClick={() => setCreateOpen(true)}>
-                    Create First Agent
-                  </Button>
-                }
-              />
-            </Card>
+            <div className="col-span-full rounded-2xl border border-dashed border-[#D1D5DB] bg-white px-6 py-20 text-center flex flex-col items-center justify-center">
+              <div className="h-14 w-14 rounded-full bg-[#F3F4F6] flex items-center justify-center text-[#374151] mb-5">
+                <MessageSquare className="h-6 w-6" />
+              </div>
+              <h2 className="text-lg font-display font-semibold text-[#111827]">
+                Create your first Inbox Agent
+              </h2>
+              <p className="text-xs text-[#6B7280] mt-2 max-w-md leading-relaxed">
+                Automate your email responses and save hours each week. Connect your inbox and let
+                AI handle the routine conversations.
+              </p>
+              <button
+                type="button"
+                onClick={() => navigate('/app/agents/new')}
+                className="mt-6 inline-flex items-center gap-2 h-10 px-6 rounded-full bg-[#111827] hover:bg-[#1F2937] text-white text-xs font-medium transition-colors"
+              >
+                <Plus className="h-3.5 w-3.5" /> Get started
+              </button>
+            </div>
           ) : (
             agentsQuery.data.map((agent) => (
               <Card key={agent.id} className="p-5 flex flex-col justify-between gap-4">
@@ -365,17 +441,28 @@ export function AgentsPage() {
                     <Badge variant="neutral">{agent._count.executions} runs</Badge>
                   </div>
                 </div>
-                <div className="flex items-center justify-between pt-3 border-t border-[#E5E7EB]">
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    onClick={() => {
-                      setPlayAgentId(agent.id);
-                      setTab('playground');
-                    }}
-                  >
-                    <Sparkles className="h-3 w-3" /> Test
-                  </Button>
+                <div className="flex items-center justify-between gap-2 pt-3 border-t border-[#E5E7EB]">
+                  <div className="flex items-center gap-1.5">
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onClick={() => {
+                        setPlayAgentId(agent.id);
+                        setTab('playground');
+                      }}
+                    >
+                      <Sparkles className="h-3 w-3" /> Test
+                    </Button>
+                    <button
+                      type="button"
+                      onClick={() => setAgentToDelete(agent)}
+                      aria-label={`Delete ${agent.name}`}
+                      title="Delete agent"
+                      className="h-8 w-8 rounded-lg border border-transparent hover:border-red-200 hover:bg-red-50 text-[#9CA3AF] hover:text-red-600 flex items-center justify-center transition-colors"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
                   {agent.status === 'ACTIVE' ? (
                     <Button size="sm" variant="ghost" onClick={() => pauseMutation.mutate(agent.id)}>
                       <Pause className="h-3 w-3" /> Pause
@@ -389,6 +476,47 @@ export function AgentsPage() {
               </Card>
             ))
           )}
+        </div>
+      )}
+
+      {/* Delete Confirmation Dialog */}
+      {agentToDelete && (
+        <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
+          <Card className="w-full max-w-md p-6 space-y-4">
+            <div className="flex items-start gap-3">
+              <div className="h-10 w-10 rounded-full bg-red-50 text-red-600 flex items-center justify-center shrink-0">
+                <Trash2 className="h-5 w-5" />
+              </div>
+              <div>
+                <h2 className="text-sm font-semibold text-[#111827]">
+                  Delete &ldquo;{agentToDelete.name}&rdquo;?
+                </h2>
+                <p className="text-xs text-[#6B7280] mt-1 leading-relaxed">
+                  This removes the agent from your workspace and stops it from handling future
+                  conversations. Existing message history and audit logs are preserved.
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={deleteAgentMutation.isPending}
+                onClick={() => setAgentToDelete(null)}
+              >
+                Cancel
+              </Button>
+              <button
+                type="button"
+                disabled={deleteAgentMutation.isPending}
+                onClick={() => deleteAgentMutation.mutate(agentToDelete.id)}
+                className="inline-flex items-center gap-1.5 h-8 px-3.5 rounded-lg bg-red-600 hover:bg-red-700 disabled:opacity-60 text-white text-xs font-medium transition-colors"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                {deleteAgentMutation.isPending ? 'Deleting...' : 'Delete agent'}
+              </button>
+            </div>
+          </Card>
         </div>
       )}
 

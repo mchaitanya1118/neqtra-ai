@@ -16,7 +16,7 @@ interface AuthState {
   setUser: (user: AuthUserDTO) => void;
   setTokens: (accessToken: string, refreshToken: string) => void;
   setActiveOrg: (orgId: string) => void;
-  setActiveWorkspace: (workspaceId: string) => void;
+  setActiveWorkspace: (workspaceId: string | null) => void;
   clearSession: () => void;
 }
 

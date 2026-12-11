@@ -1,0 +1,1474 @@
+import { useEffect, useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  X,
+  Sparkles,
+  Plus,
+  Trash2,
+  ChevronLeft,
+  ChevronRight,
+  Check,
+  Loader2,
+  Mail,
+  Calendar,
+  Workflow,
+  ShieldCheck,
+  Cpu,
+  ExternalLink,
+  Link2,
+} from 'lucide-react';
+import { api, ApiClientError } from '../../lib/api';
+import { useAuthStore } from '../../store/auth';
+import { useToastStore } from '../../store/toast';
+
+interface KnowledgeResource {
+  id: string;
+  type: 'Case study' | 'Video' | 'PDF' | 'Documentation' | 'Pricing guide';
+  title: string;
+  url: string;
+}
+
+interface AgentWizardDraft {
+  // Step 1: Basics
+  agentName: string;
+  replyLanguage: string;
+  salesStyle: string;
+  mainObjective: string;
+  companyWebsite: string;
+  companyName: string;
+  whatCompanyDoes: string;
+  whatYouSell: string;
+  resources: KnowledgeResource[];
+  faqText: string;
+  // Step 2: Inbound
+  connectedChannels: string[];
+  inboundScope: 'all_replies' | 'new_leads_only' | 'engaged_only';
+  // Step 3: Response
+  modelId: string;
+  temperature: number;
+  maxOutputTokens: number;
+  customInstructions: string;
+  // Step 4: Calendar
+  enableMeetingBooking: boolean;
+  bookingLink: string;
+  meetingDurationMins: number;
+  timezone: string;
+  // Step 5: Workflows
+  attachedWorkflowIds: string[];
+  autoUpdateCrm: boolean;
+  escalateComplaints: boolean;
+  // Step 6: Approvals
+  executionMode: 'APPROVAL_REQUIRED' | 'SUGGEST_ONLY' | 'AUTONOMOUS';
+  maxDailyActions: number;
+  dailyBudgetUsd: number;
+}
+
+const STORAGE_KEY = 'neqtra_inbox_agent_wizard_v1';
+
+const DEFAULT_DRAFT: AgentWizardDraft = {
+  agentName: '',
+  replyLanguage: 'English',
+  salesStyle: 'B2B professional',
+  mainObjective: 'Schedule meetings',
+  companyWebsite: '',
+  companyName: '',
+  whatCompanyDoes: '',
+  whatYouSell: '',
+  resources: [],
+  faqText: '',
+  connectedChannels: ['email'],
+  inboundScope: 'all_replies',
+  modelId: '',
+  temperature: 0.3,
+  maxOutputTokens: 800,
+  customInstructions: '',
+  enableMeetingBooking: true,
+  bookingLink: '',
+  meetingDurationMins: 30,
+  timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
+  attachedWorkflowIds: [],
+  autoUpdateCrm: true,
+  escalateComplaints: true,
+  executionMode: 'APPROVAL_REQUIRED',
+  maxDailyActions: 100,
+  dailyBudgetUsd: 10,
+};
+
+const STEPS = [
+  {
+    id: 1,
+    code: 'STEP 1',
+    label: 'Basics',
+    subtitle: 'Configure the basic settings for your inbox agent',
+  },
+  {
+    id: 2,
+    code: 'STEP 2',
+    label: 'Inbound',
+    subtitle: 'Choose which channels and conversations this agent handles',
+  },
+  {
+    id: 3,
+    code: 'STEP 3',
+    label: 'Response',
+    subtitle: 'Select AI model, response length, and custom guardrails',
+  },
+  {
+    id: 4,
+    code: 'STEP 4',
+    label: 'Calendar',
+    subtitle: 'Configure meeting booking preferences and availability',
+  },
+  {
+    id: 5,
+    code: 'STEP 5',
+    label: 'Workflows',
+    subtitle: 'Attach automated follow-ups and CRM update rules',
+  },
+  {
+    id: 6,
+    code: 'STEP 6',
+    label: 'Approvals',
+    subtitle: 'Set human-in-the-loop review and launch your agent',
+  },
+] as const;
+
+const LANGUAGES = [
+  { label: 'English', code: 'en' },
+  { label: 'Spanish', code: 'es' },
+  { label: 'French', code: 'fr' },
+  { label: 'German', code: 'de' },
+  { label: 'Portuguese', code: 'pt' },
+  { label: 'Hindi', code: 'hi' },
+  { label: 'Dutch', code: 'nl' },
+  { label: 'Auto-detect', code: 'auto' },
+];
+
+const SALES_STYLES = [
+  { label: 'B2B professional', value: 'professional' },
+  { label: 'Friendly & consultative', value: 'friendly' },
+  { label: 'Conversational', value: 'conversational' },
+  { label: 'Formal enterprise', value: 'formal' },
+  { label: 'Persuasive closer', value: 'persuasive' },
+  { label: 'Concise & direct', value: 'concise' },
+];
+
+const OBJECTIVES = [
+  { label: 'Schedule meetings', type: 'MEETING_BOOKING' as const },
+  { label: 'Qualify leads', type: 'LEAD_QUALIFICATION' as const },
+  { label: 'Handle sales replies', type: 'SALES_REPLY' as const },
+  { label: 'Automated follow-ups', type: 'FOLLOW_UP' as const },
+  { label: 'Answer customer support', type: 'CUSTOMER_SUPPORT' as const },
+];
+
+interface IntegrationConnectionDTO {
+  id: string;
+  providerKey: string;
+  category: string;
+  displayName: string;
+  status: string;
+  accountEmail?: string | null;
+}
+
+interface ProviderDTO {
+  id: string;
+  name: string;
+  type: string;
+  status: string;
+  models: Array<{ id: string; modelKey: string; displayName: string }>;
+}
+
+interface WorkflowDTO {
+  id: string;
+  name: string;
+  status: string;
+  triggerType: string;
+}
+
+export function AgentSetupPage() {
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const { activeOrgId, activeWorkspaceId } = useAuthStore();
+  const pushToast = useToastStore((s) => s.push);
+
+  const [step, setStep] = useState<number>(1);
+  const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
+
+  const [draft, setDraft] = useState<AgentWizardDraft>(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY);
+      if (saved) return { ...DEFAULT_DRAFT, ...JSON.parse(saved) };
+    } catch {
+      // ignore storage errors
+    }
+    return DEFAULT_DRAFT;
+  });
+
+  // Resource row input state
+  const [resType, setResType] = useState<KnowledgeResource['type']>('Case study');
+  const [resTitle, setResTitle] = useState('');
+  const [resUrl, setResUrl] = useState('');
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(draft));
+    } catch {
+      // ignore storage errors
+    }
+  }, [draft]);
+
+  const updateDraft = <K extends keyof AgentWizardDraft>(key: K, value: AgentWizardDraft[K]) => {
+    setHasUnsavedChanges(true);
+    setDraft((prev) => ({ ...prev, [key]: value }));
+  };
+
+  // Live backend queries
+  const integrationsQuery = useQuery({
+    queryKey: ['integrations-list', activeOrgId, activeWorkspaceId],
+    queryFn: () => api.get<IntegrationConnectionDTO[]>('/integrations'),
+    enabled: Boolean(activeOrgId) && (step === 2 || step === 4),
+  });
+
+  const providersQuery = useQuery({
+    queryKey: ['ai-providers', activeOrgId],
+    queryFn: () => api.get<ProviderDTO[]>('/ai/providers'),
+    enabled: Boolean(activeOrgId) && step === 3,
+  });
+
+  const workflowsQuery = useQuery({
+    queryKey: ['workflows-list', activeOrgId, activeWorkspaceId],
+    queryFn: () => api.get<WorkflowDTO[]>('/workflows'),
+    enabled: Boolean(activeOrgId) && step === 5,
+  });
+
+  // Extract company details from website
+  const extractUrlMutation = useMutation({
+    mutationFn: (url: string) =>
+      api.post<{
+        url: string;
+        companyName: string;
+        whatCompanyDoes: string;
+        whatYouSell: string;
+      }>('/knowledge/extract-url', { url }),
+    onSuccess: (data) => {
+      setDraft((prev) => ({
+        ...prev,
+        companyWebsite: data.url || prev.companyWebsite,
+        companyName: data.companyName || prev.companyName,
+        whatCompanyDoes: data.whatCompanyDoes || prev.whatCompanyDoes,
+        whatYouSell: data.whatYouSell || prev.whatYouSell,
+      }));
+      setHasUnsavedChanges(true);
+      pushToast({
+        title: 'Company details filled from website',
+        description: 'Review and edit any field before continuing.',
+        variant: 'success',
+      });
+    },
+    onError: (err) => {
+      pushToast({
+        title: 'Could not read website',
+        description:
+          err instanceof ApiClientError
+            ? err.message
+            : 'Check the URL or fill in the company fields manually.',
+        variant: 'error',
+      });
+    },
+  });
+
+  const compiledInstructions = useMemo(() => {
+    if (draft.customInstructions.trim()) return draft.customInstructions.trim();
+    const lines = [
+      `You are an AI sales inbox agent representing ${draft.companyName || 'our company'}.`,
+      draft.whatCompanyDoes ? `Company overview: ${draft.whatCompanyDoes}` : '',
+      draft.whatYouSell ? `Offer & value proposition: ${draft.whatYouSell}` : '',
+      `Primary objective: ${draft.mainObjective}.`,
+      `Communication style: ${draft.salesStyle}. Reply language: ${draft.replyLanguage}.`,
+      draft.enableMeetingBooking && draft.bookingLink
+        ? `When a prospect requests a meeting, offer our booking link: ${draft.bookingLink} (${draft.meetingDurationMins} min, ${draft.timezone}).`
+        : '',
+      'Use ONLY approved company knowledge and FAQ entries. Never invent pricing, discounts, product capabilities, or contractual promises. Escalate uncertainty or complaints to a human team member.',
+    ].filter(Boolean);
+    return lines.join('\n\n');
+  }, [draft]);
+
+  const createAgentMutation = useMutation({
+    mutationFn: async () => {
+      const objectiveCfg =
+        OBJECTIVES.find((o) => o.label === draft.mainObjective) ?? OBJECTIVES[0];
+      const styleCfg =
+        SALES_STYLES.find((s) => s.label === draft.salesStyle) ?? SALES_STYLES[0];
+      const langCfg =
+        LANGUAGES.find((l) => l.label === draft.replyLanguage) ?? LANGUAGES[0];
+
+      const allowlistedTools = ['get_lead_details', 'search_knowledge', 'add_lead_note'];
+      if (draft.autoUpdateCrm) allowlistedTools.push('update_lead_status');
+      if (draft.enableMeetingBooking) allowlistedTools.push('check_calendar_availability');
+      if (draft.escalateComplaints) allowlistedTools.push('escalate_conversation');
+
+      // 1. Create the AI Agent
+      const createdAgent = await api.post<{ id: string; name: string }>('/ai/agents', {
+        name: draft.agentName.trim() || `${draft.companyName || 'Neqtra'} Inbox Agent`,
+        description: `${draft.mainObjective} · ${draft.salesStyle}`,
+        category: 'sales',
+        type: objectiveCfg.type,
+        executionMode: draft.executionMode,
+        modelId: draft.modelId || null,
+        businessPurpose: `${draft.mainObjective} for ${draft.companyName || 'workspace'}`,
+        systemInstructions: compiledInstructions,
+        communicationStyle: styleCfg.value,
+        tone: styleCfg.value,
+        supportedLanguages: [langCfg.code],
+        connectedChannels:
+          draft.connectedChannels.length > 0 ? draft.connectedChannels : ['email'],
+        temperature: draft.temperature,
+        maxOutputTokens: draft.maxOutputTokens,
+        maxDailyActions: draft.maxDailyActions,
+        dailyBudgetUsd: draft.dailyBudgetUsd,
+        allowlistedTools,
+      });
+
+      // 2. Persist Company Knowledge Document (if provided)
+      const companyKnowledgeParts = [
+        draft.companyName ? `Company Name: ${draft.companyName}` : '',
+        draft.companyWebsite ? `Website: ${draft.companyWebsite}` : '',
+        draft.whatCompanyDoes ? `What the company does:\n${draft.whatCompanyDoes}` : '',
+        draft.whatYouSell ? `What we sell:\n${draft.whatYouSell}` : '',
+      ].filter(Boolean);
+
+      if (companyKnowledgeParts.join('\n').length >= 15) {
+        await api
+          .post('/knowledge/documents', {
+            title: `${draft.companyName || 'Company'} Profile (${createdAgent.name})`,
+            sourceType: 'manual',
+            sourceUrl: draft.companyWebsite.trim() || undefined,
+            content: companyKnowledgeParts.join('\n\n'),
+          })
+          .catch(() => null);
+      }
+
+      // 3. Persist Knowledge Resources
+      for (const r of draft.resources) {
+        const content = `Resource Type: ${r.type}\nTitle: ${r.title}\nURL: ${r.url}\nShare this approved resource with prospects when relevant.`;
+        await api
+          .post('/knowledge/documents', {
+            title: `${r.type}: ${r.title}`,
+            sourceType: 'url',
+            sourceUrl: r.url,
+            content,
+          })
+          .catch(() => null);
+      }
+
+      // 4. Persist FAQ Knowledge Document (if provided)
+      if (draft.faqText.trim().length >= 10) {
+        await api
+          .post('/knowledge/documents', {
+            title: `${draft.companyName || createdAgent.name} FAQ`,
+            sourceType: 'faq',
+            content: draft.faqText.trim(),
+          })
+          .catch(() => null);
+      }
+
+      return createdAgent;
+    },
+    onSuccess: (agent) => {
+      localStorage.removeItem(STORAGE_KEY);
+      queryClient.invalidateQueries({ queryKey: ['ai-agents'] });
+      queryClient.invalidateQueries({ queryKey: ['knowledge-documents'] });
+      pushToast({
+        title: `${agent.name} created`,
+        description: 'Your inbox agent and knowledge base entries are ready.',
+        variant: 'success',
+      });
+      navigate('/app/agents');
+    },
+    onError: (err) => {
+      pushToast({
+        title: 'Could not create inbox agent',
+        description: err instanceof ApiClientError ? err.message : 'Please check required fields.',
+        variant: 'error',
+      });
+    },
+  });
+
+  const handleAddResource = () => {
+    const cleanTitle = resTitle.trim();
+    const cleanUrl = resUrl.trim();
+    if (!cleanTitle || !cleanUrl) {
+      pushToast({
+        title: 'Enter a resource title and URL',
+        variant: 'warning',
+      });
+      return;
+    }
+    const normalizedUrl = /^https?:\/\//i.test(cleanUrl) ? cleanUrl : `https://${cleanUrl}`;
+    updateDraft('resources', [
+      ...draft.resources,
+      {
+        id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        type: resType,
+        title: cleanTitle,
+        url: normalizedUrl,
+      },
+    ]);
+    setResTitle('');
+    setResUrl('');
+  };
+
+  const handleRemoveResource = (id: string) => {
+    updateDraft(
+      'resources',
+      draft.resources.filter((r) => r.id !== id)
+    );
+  };
+
+  const toggleChannel = (ch: string) => {
+    const exists = draft.connectedChannels.includes(ch);
+    updateDraft(
+      'connectedChannels',
+      exists
+        ? draft.connectedChannels.filter((c) => c !== ch)
+        : [...draft.connectedChannels, ch]
+    );
+  };
+
+  const toggleWorkflow = (wfId: string) => {
+    const exists = draft.attachedWorkflowIds.includes(wfId);
+    updateDraft(
+      'attachedWorkflowIds',
+      exists
+        ? draft.attachedWorkflowIds.filter((w) => w !== wfId)
+        : [...draft.attachedWorkflowIds, wfId]
+    );
+  };
+
+  const canContinueFromStep1 =
+    draft.agentName.trim().length >= 2 &&
+    draft.companyName.trim().length >= 1 &&
+    draft.whatCompanyDoes.trim().length >= 5;
+
+  const currentStepMeta = STEPS[step - 1] ?? STEPS[0];
+
+  const handleNext = () => {
+    if (step === 1 && !canContinueFromStep1) {
+      pushToast({
+        title: 'Complete required fields',
+        description: 'Please enter an Agent Name, Company Name, and what the company does.',
+        variant: 'warning',
+      });
+      return;
+    }
+    if (step < 6) {
+      setStep(step + 1);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    } else {
+      createAgentMutation.mutate();
+    }
+  };
+
+  const handleBack = () => {
+    if (step > 1) {
+      setStep(step - 1);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    } else {
+      navigate('/app/agents');
+    }
+  };
+
+  const connectedComms = (integrationsQuery.data ?? []).filter((c) =>
+    ['email', 'outreach', 'messaging'].includes(c.category.toLowerCase())
+  );
+  const connectedCalendars = (integrationsQuery.data ?? []).filter(
+    (c) => c.category.toLowerCase() === 'calendar'
+  );
+  const allModels = (providersQuery.data ?? []).flatMap((p) =>
+    p.models.map((m) => ({
+      id: m.id,
+      label: `${p.name} — ${m.displayName}`,
+      providerStatus: p.status,
+    }))
+  );
+
+  return (
+    <div className="min-h-screen bg-[#F8F9FB] text-[#111827] flex flex-col">
+      {/* Sticky Top Header */}
+      <header className="sticky top-0 z-20 bg-white border-b border-[#E5E7EB]">
+        <div className="max-w-4xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3.5 min-w-0">
+            <button
+              type="button"
+              onClick={() => navigate('/app/agents')}
+              aria-label="Close agent setup"
+              className="h-8 w-8 rounded-lg flex items-center justify-center text-[#6B7280] hover:text-[#111827] hover:bg-[#F3F4F6] transition-colors shrink-0"
+            >
+              <X className="h-4 w-4" />
+            </button>
+            <div className="h-5 w-px bg-[#E5E7EB] shrink-0" />
+            <div className="min-w-0">
+              <h1 className="text-sm font-semibold text-[#111827] truncate">
+                Set up your Inbox Agent
+              </h1>
+              <p className="text-xs text-[#6B7280] truncate">{currentStepMeta.subtitle}</p>
+            </div>
+          </div>
+
+          <span className="shrink-0 inline-flex items-center rounded-md bg-[#F3F4F6] px-2.5 py-1 text-[11px] font-medium text-[#6B7280]">
+            {hasUnsavedChanges ? 'Draft saved locally' : 'Not saved yet'}
+          </span>
+        </div>
+      </header>
+
+      {/* Main Centered Container */}
+      <main className="flex-1 w-full max-w-4xl mx-auto px-4 sm:px-6 py-7">
+        {/* Card Wrapper */}
+        <div className="bg-white rounded-2xl border border-[#E5E7EB] shadow-[0_1px_2px_rgba(16,24,40,0.04)] overflow-hidden">
+          {/* 6-Step Horizontal Stepper Bar */}
+          <div className="grid grid-cols-3 sm:grid-cols-6 border-b border-[#E5E7EB] bg-[#FAFAFB]">
+            {STEPS.map((s) => {
+              const isActive = step === s.id;
+              const isDone = step > s.id;
+              return (
+                <button
+                  key={s.id}
+                  type="button"
+                  onClick={() => {
+                    if (s.id <= step || canContinueFromStep1) {
+                      setStep(s.id);
+                    }
+                  }}
+                  className={`relative px-3 py-3.5 text-center transition-colors border-r last:border-r-0 border-[#F1F3F6] ${
+                    isActive
+                      ? 'bg-white text-[#111827]'
+                      : isDone
+                        ? 'text-[#374151] hover:bg-white/70'
+                        : 'text-[#9CA3AF] hover:bg-white/50'
+                  }`}
+                >
+                  {isActive && (
+                    <span className="absolute top-0 inset-x-0 h-[2.5px] bg-[#111827]" />
+                  )}
+                  <div className="flex items-center justify-center gap-1.5 text-xs">
+                    <span
+                      className={`text-[10px] font-semibold tracking-wider uppercase ${
+                        isActive ? 'text-[#111827]' : 'text-[#9CA3AF]'
+                      }`}
+                    >
+                      {s.code}
+                    </span>
+                    <span className="text-[#D1D5DB]">|</span>
+                    <span className={`font-medium ${isActive ? 'text-[#111827]' : ''}`}>
+                      {s.label}
+                    </span>
+                    {isDone && <Check className="h-3 w-3 text-[#10B981]" />}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Step Content Body */}
+          <div className="p-6 sm:p-8 space-y-8">
+            {/* ==================== STEP 1: BASICS ==================== */}
+            {step === 1 && (
+              <>
+                {/* Agent Section */}
+                <section className="space-y-4">
+                  <div>
+                    <h2 className="text-sm font-semibold text-[#111827]">Agent</h2>
+                    <p className="text-xs text-[#6B7280] mt-0.5">
+                      How this agent shows up in Neqtra AI and the voice it replies in.
+                    </p>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-xs font-medium text-[#111827] mb-1.5">
+                        Name your Inbox Agent <span className="text-red-500">*</span>
+                      </label>
+                      <input
+                        type="text"
+                        value={draft.agentName}
+                        onChange={(e) => updateDraft('agentName', e.target.value)}
+                        placeholder="E.g. Apollo Sales Manager"
+                        className="w-full h-10 rounded-lg border border-[#E5E7EB] bg-white px-3 text-sm text-[#111827] placeholder:text-[#9CA3AF] focus:outline-none focus:ring-2 focus:ring-[#111827]/15 focus:border-[#111827]"
+                      />
+                      <p className="text-[11px] text-[#6B7280] mt-1">
+                        This name is for your internal reference and won&apos;t be shown to leads.
+                      </p>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-medium text-[#111827] mb-1.5">
+                        Reply Language <span className="text-red-500">*</span>
+                      </label>
+                      <select
+                        value={draft.replyLanguage}
+                        onChange={(e) => updateDraft('replyLanguage', e.target.value)}
+                        className="w-full h-10 rounded-lg border border-[#E5E7EB] bg-white px-3 text-sm text-[#111827] focus:outline-none focus:ring-2 focus:ring-[#111827]/15 focus:border-[#111827]"
+                      >
+                        {LANGUAGES.map((lang) => (
+                          <option key={lang.code} value={lang.label}>
+                            {lang.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-medium text-[#111827] mb-1.5">
+                        Sales Style <span className="text-red-500">*</span>
+                      </label>
+                      <select
+                        value={draft.salesStyle}
+                        onChange={(e) => updateDraft('salesStyle', e.target.value)}
+                        className="w-full h-10 rounded-lg border border-[#E5E7EB] bg-white px-3 text-sm text-[#111827] focus:outline-none focus:ring-2 focus:ring-[#111827]/15 focus:border-[#111827]"
+                      >
+                        {SALES_STYLES.map((st) => (
+                          <option key={st.value} value={st.label}>
+                            {st.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-medium text-[#111827] mb-1.5">
+                        Main Objective <span className="text-red-500">*</span>
+                      </label>
+                      <select
+                        value={draft.mainObjective}
+                        onChange={(e) => updateDraft('mainObjective', e.target.value)}
+                        className="w-full h-10 rounded-lg border border-[#E5E7EB] bg-white px-3 text-sm text-[#111827] focus:outline-none focus:ring-2 focus:ring-[#111827]/15 focus:border-[#111827]"
+                      >
+                        {OBJECTIVES.map((obj) => (
+                          <option key={obj.type} value={obj.label}>
+                            {obj.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                </section>
+
+                <hr className="border-[#F1F3F6]" />
+
+                {/* Company Section */}
+                <section className="space-y-4">
+                  <div>
+                    <h2 className="text-sm font-semibold text-[#111827]">Company</h2>
+                    <p className="text-xs text-[#6B7280] mt-0.5">
+                      Paste the website and we fill the rest from it. Everything stays editable.
+                    </p>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-xs font-medium text-[#111827] mb-1.5">
+                        Company website <span className="text-red-500">*</span>
+                      </label>
+                      <div className="flex items-center rounded-lg border border-[#E5E7EB] bg-white p-1 focus-within:ring-2 focus-within:ring-[#111827]/15 focus-within:border-[#111827]">
+                        <input
+                          type="url"
+                          value={draft.companyWebsite}
+                          onChange={(e) => updateDraft('companyWebsite', e.target.value)}
+                          placeholder="https://your-company.com"
+                          className="flex-1 min-w-0 h-8 px-2 text-sm text-[#111827] placeholder:text-[#9CA3AF] focus:outline-none bg-transparent"
+                        />
+                        <button
+                          type="button"
+                          disabled={
+                            !draft.companyWebsite.trim() || extractUrlMutation.isPending
+                          }
+                          onClick={() => extractUrlMutation.mutate(draft.companyWebsite.trim())}
+                          className="shrink-0 inline-flex items-center gap-1.5 h-8 px-3 rounded-md bg-[#6B7280] hover:bg-[#111827] disabled:opacity-50 text-white text-xs font-medium transition-colors"
+                        >
+                          {extractUrlMutation.isPending ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          ) : (
+                            <Sparkles className="h-3.5 w-3.5 text-[#34D399]" />
+                          )}
+                          Fill from website
+                        </button>
+                      </div>
+                      <p className="text-[11px] text-[#6B7280] mt-1">
+                        Full https:// address. Usually 5 to 15 seconds.
+                      </p>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-medium text-[#111827] mb-1.5">
+                        Company name <span className="text-red-500">*</span>
+                      </label>
+                      <input
+                        type="text"
+                        value={draft.companyName}
+                        onChange={(e) => updateDraft('companyName', e.target.value)}
+                        placeholder="Acme"
+                        className="w-full h-10 rounded-lg border border-[#E5E7EB] bg-white px-3 text-sm text-[#111827] placeholder:text-[#9CA3AF] focus:outline-none focus:ring-2 focus:ring-[#111827]/15 focus:border-[#111827]"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-medium text-[#111827] mb-1.5">
+                        What the company does <span className="text-red-500">*</span>
+                      </label>
+                      <textarea
+                        rows={4}
+                        value={draft.whatCompanyDoes}
+                        onChange={(e) => updateDraft('whatCompanyDoes', e.target.value)}
+                        placeholder="Who you are and who you help, in a sentence or two."
+                        className="w-full rounded-lg border border-[#E5E7EB] bg-white px-3 py-2.5 text-sm text-[#111827] placeholder:text-[#9CA3AF] focus:outline-none focus:ring-2 focus:ring-[#111827]/15 focus:border-[#111827] resize-y"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-medium text-[#111827] mb-1.5">
+                        What you sell{' '}
+                        <span className="font-normal text-[#9CA3AF]">(optional)</span>
+                      </label>
+                      <textarea
+                        rows={4}
+                        value={draft.whatYouSell}
+                        onChange={(e) => updateDraft('whatYouSell', e.target.value)}
+                        placeholder="The product or service, and the outcome it gives customers."
+                        className="w-full rounded-lg border border-[#E5E7EB] bg-white px-3 py-2.5 text-sm text-[#111827] placeholder:text-[#9CA3AF] focus:outline-none focus:ring-2 focus:ring-[#111827]/15 focus:border-[#111827] resize-y"
+                      />
+                    </div>
+                  </div>
+                </section>
+
+                <hr className="border-[#F1F3F6]" />
+
+                {/* Knowledge Section */}
+                <section className="space-y-4">
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <h2 className="text-sm font-semibold text-[#111827]">Knowledge</h2>
+                      <span className="inline-flex items-center rounded-full bg-[#111827] px-2.5 py-0.5 text-[10px] font-semibold tracking-wider text-white uppercase">
+                        Recommended
+                      </span>
+                    </div>
+                    <p className="text-xs text-[#6B7280] mt-1">
+                      Links and answers the agent can use in replies: case studies, videos, PDFs,
+                      and your FAQ. Agents with a FAQ answer objections far better.
+                    </p>
+                  </div>
+
+                  {/* Resource Adder Row */}
+                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
+                    <div className="sm:col-span-3">
+                      <label className="block text-xs font-medium text-[#111827] mb-1.5">
+                        Resource type
+                      </label>
+                      <select
+                        value={resType}
+                        onChange={(e) =>
+                          setResType(e.target.value as KnowledgeResource['type'])
+                        }
+                        className="w-full h-10 rounded-lg border border-[#E5E7EB] bg-white px-3 text-sm text-[#111827] focus:outline-none focus:ring-2 focus:ring-[#111827]/15 focus:border-[#111827]"
+                      >
+                        <option value="Case study">Case study</option>
+                        <option value="Video">Video</option>
+                        <option value="PDF">PDF</option>
+                        <option value="Documentation">Documentation</option>
+                        <option value="Pricing guide">Pricing guide</option>
+                      </select>
+                    </div>
+
+                    <div className="sm:col-span-4">
+                      <label className="block text-xs font-medium text-[#111827] mb-1.5">
+                        Resource title
+                      </label>
+                      <input
+                        type="text"
+                        value={resTitle}
+                        onChange={(e) => setResTitle(e.target.value)}
+                        placeholder="E.g., '2026 Success Story'"
+                        className="w-full h-10 rounded-lg border border-[#E5E7EB] bg-white px-3 text-sm text-[#111827] placeholder:text-[#9CA3AF] focus:outline-none focus:ring-2 focus:ring-[#111827]/15 focus:border-[#111827]"
+                      />
+                    </div>
+
+                    <div className="sm:col-span-4">
+                      <label className="block text-xs font-medium text-[#111827] mb-1.5">
+                        Resource URL
+                      </label>
+                      <input
+                        type="url"
+                        value={resUrl}
+                        onChange={(e) => setResUrl(e.target.value)}
+                        placeholder="https://..."
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            handleAddResource();
+                          }
+                        }}
+                        className="w-full h-10 rounded-lg border border-[#E5E7EB] bg-white px-3 text-sm text-[#111827] placeholder:text-[#9CA3AF] focus:outline-none focus:ring-2 focus:ring-[#111827]/15 focus:border-[#111827]"
+                      />
+                    </div>
+
+                    <div className="sm:col-span-1 flex justify-end">
+                      <button
+                        type="button"
+                        onClick={handleAddResource}
+                        aria-label="Add knowledge resource"
+                        className="h-10 w-10 rounded-full bg-[#111827] hover:bg-[#1F2937] text-white flex items-center justify-center transition-colors shrink-0"
+                      >
+                        <Plus className="h-4 w-4" />
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Added Resources List */}
+                  {draft.resources.length > 0 && (
+                    <div className="space-y-2">
+                      {draft.resources.map((r) => (
+                        <div
+                          key={r.id}
+                          className="flex items-center justify-between gap-3 rounded-lg border border-[#E5E7EB] bg-[#F8F9FB] px-3 py-2 text-xs"
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <span className="inline-flex items-center rounded bg-white border border-[#E5E7EB] px-2 py-0.5 text-[11px] font-medium text-[#374151] shrink-0">
+                              {r.type}
+                            </span>
+                            <span className="font-medium text-[#111827] truncate">{r.title}</span>
+                            <span className="text-[#6B7280] truncate hidden sm:inline">
+                              {r.url}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveResource(r.id)}
+                            className="text-[#9CA3AF] hover:text-red-600 transition-colors shrink-0"
+                            aria-label="Remove resource"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* FAQ Textarea */}
+                  <div>
+                    <label className="block text-xs font-medium text-[#111827] mb-1.5">
+                      FAQ <span className="font-normal text-[#9CA3AF]">(optional)</span>
+                    </label>
+                    <textarea
+                      rows={7}
+                      value={draft.faqText}
+                      onChange={(e) => updateDraft('faqText', e.target.value)}
+                      placeholder={`Q: Do you integrate with Smartlead?\nA: Yes, plus Instantly, Lemlist, Gmail, and Outlook.\n\n**Q:** Is there a free trial?\n**A:** 14 days, no card needed.\n\nOr paste a whole FAQ doc. If no Q/A pairs are found, the text is kept as one reference block.`}
+                      className="w-full rounded-lg border border-[#E5E7EB] bg-white px-3.5 py-3 text-sm text-[#111827] placeholder:text-[#9CA3AF] focus:outline-none focus:ring-2 focus:ring-[#111827]/15 focus:border-[#111827] resize-y leading-relaxed"
+                    />
+                    <p className="text-[11px] text-[#6B7280] mt-1">
+                      One Q: and A: per pair; markdown is fine. Anything else you paste is kept
+                      whole so nothing is lost.
+                    </p>
+                  </div>
+                </section>
+              </>
+            )}
+
+            {/* ==================== STEP 2: INBOUND ==================== */}
+            {step === 2 && (
+              <section className="space-y-6">
+                <div>
+                  <h2 className="text-sm font-semibold text-[#111827]">Inbound Channels</h2>
+                  <p className="text-xs text-[#6B7280] mt-0.5">
+                    Select which communication channels this inbox agent should monitor and reply
+                    on.
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {[
+                    {
+                      key: 'email',
+                      label: 'Email (Gmail / Outlook / SMTP)',
+                      desc: 'Direct inbox conversations and reply threads',
+                    },
+                    {
+                      key: 'outreach',
+                      label: 'Sales Outreach (Smartlead / Instantly / Lemlist)',
+                      desc: 'Campaign replies synced from outreach platforms',
+                    },
+                    {
+                      key: 'whatsapp',
+                      label: 'WhatsApp Business',
+                      desc: 'Verified Meta Cloud API customer conversations',
+                    },
+                    {
+                      key: 'linkedin',
+                      label: 'LinkedIn (Authorized Partner)',
+                      desc: 'Permitted organization & partner messaging',
+                    },
+                  ].map((ch) => {
+                    const selected = draft.connectedChannels.includes(ch.key);
+                    return (
+                      <button
+                        key={ch.key}
+                        type="button"
+                        onClick={() => toggleChannel(ch.key)}
+                        className={`text-left p-4 rounded-xl border transition-all ${
+                          selected
+                            ? 'border-[#111827] bg-[#F8F9FB] ring-1 ring-[#111827]'
+                            : 'border-[#E5E7EB] hover:border-[#D1D5DB]'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-sm font-medium text-[#111827] flex items-center gap-2">
+                            <Mail className="h-4 w-4 text-[#4B5563]" />
+                            {ch.label}
+                          </span>
+                          <span
+                            className={`h-4 w-4 rounded-full border flex items-center justify-center ${
+                              selected
+                                ? 'bg-[#111827] border-[#111827] text-white'
+                                : 'border-[#D1D5DB]'
+                            }`}
+                          >
+                            {selected && <Check className="h-2.5 w-2.5" />}
+                          </span>
+                        </div>
+                        <p className="text-xs text-[#6B7280] mt-1.5">{ch.desc}</p>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Live Connected Accounts */}
+                <div className="rounded-xl border border-[#E5E7EB] bg-[#FAFAFB] p-4 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-xs font-semibold text-[#111827]">
+                      Connected Workspace Accounts
+                    </h3>
+                    <button
+                      type="button"
+                      onClick={() => navigate('/app/integrations')}
+                      className="inline-flex items-center gap-1 text-xs font-medium text-[#111827] hover:underline"
+                    >
+                      Manage integrations <ExternalLink className="h-3 w-3" />
+                    </button>
+                  </div>
+                  {integrationsQuery.isLoading ? (
+                    <p className="text-xs text-[#6B7280]">Checking connected accounts...</p>
+                  ) : connectedComms.length === 0 ? (
+                    <p className="text-xs text-[#6B7280]">
+                      No email or outreach accounts are connected yet. You can finish creating this
+                      agent now and connect Gmail, Outlook, Smartlead, or Instantly anytime in{' '}
+                      <span className="font-medium text-[#111827]">Integrations</span>.
+                    </p>
+                  ) : (
+                    <div className="flex flex-wrap gap-2">
+                      {connectedComms.map((conn) => (
+                        <span
+                          key={conn.id}
+                          className="inline-flex items-center gap-1.5 rounded-full bg-white border border-[#E5E7EB] px-3 py-1 text-xs text-[#111827]"
+                        >
+                          <span
+                            className={`h-1.5 w-1.5 rounded-full ${
+                              conn.status === 'CONNECTED' ? 'bg-emerald-500' : 'bg-amber-500'
+                            }`}
+                          />
+                          {conn.displayName}
+                          {conn.accountEmail ? ` (${conn.accountEmail})` : ''}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* Scope */}
+                <div className="space-y-2">
+                  <label className="block text-xs font-medium text-[#111827]">
+                    Which conversations should this agent process?
+                  </label>
+                  <select
+                    value={draft.inboundScope}
+                    onChange={(e) =>
+                      updateDraft(
+                        'inboundScope',
+                        e.target.value as AgentWizardDraft['inboundScope']
+                      )
+                    }
+                    className="w-full max-w-md h-10 rounded-lg border border-[#E5E7EB] bg-white px-3 text-sm text-[#111827]"
+                  >
+                    <option value="all_replies">All incoming prospect replies</option>
+                    <option value="new_leads_only">Only new &amp; uncontacted leads</option>
+                    <option value="engaged_only">Only warm / engaged conversations</option>
+                  </select>
+                </div>
+              </section>
+            )}
+
+            {/* ==================== STEP 3: RESPONSE ==================== */}
+            {step === 3 && (
+              <section className="space-y-6">
+                <div>
+                  <h2 className="text-sm font-semibold text-[#111827]">
+                    AI Model &amp; Response Settings
+                  </h2>
+                  <p className="text-xs text-[#6B7280] mt-0.5">
+                    Pick the LLM model and fine-tune how this agent drafts replies.
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-xs font-medium text-[#111827] mb-1.5">
+                      AI Model
+                    </label>
+                    <select
+                      value={draft.modelId}
+                      onChange={(e) => updateDraft('modelId', e.target.value)}
+                      className="w-full h-10 rounded-lg border border-[#E5E7EB] bg-white px-3 text-sm text-[#111827]"
+                    >
+                      <option value="">Workspace Default AI Provider</option>
+                      {allModels.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.label}
+                        </option>
+                      ))}
+                    </select>
+                    {allModels.length === 0 && (
+                      <p className="text-[11px] text-[#6B7280] mt-1 flex items-center gap-1">
+                        <Cpu className="h-3 w-3" /> Configure OpenAI, Gemini, Anthropic, or Ollama
+                        in Providers &amp; Models.
+                      </p>
+                    )}
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-medium text-[#111827] mb-1.5">
+                      Maximum Reply Length
+                    </label>
+                    <select
+                      value={draft.maxOutputTokens}
+                      onChange={(e) => updateDraft('maxOutputTokens', Number(e.target.value))}
+                      className="w-full h-10 rounded-lg border border-[#E5E7EB] bg-white px-3 text-sm text-[#111827]"
+                    >
+                      <option value={400}>Short &amp; punchy (~400 tokens)</option>
+                      <option value={800}>Balanced B2B reply (~800 tokens)</option>
+                      <option value={1400}>Detailed consultative (~1400 tokens)</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div>
+                  <div className="flex items-center justify-between mb-1.5">
+                    <label className="text-xs font-medium text-[#111827]">
+                      Creativity (Temperature): {draft.temperature.toFixed(1)}
+                    </label>
+                    <span className="text-[11px] text-[#6B7280]">
+                      Lower = more factual &amp; consistent
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={1}
+                    step={0.1}
+                    value={draft.temperature}
+                    onChange={(e) => updateDraft('temperature', Number(e.target.value))}
+                    className="w-full accent-[#111827]"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-[#111827] mb-1.5">
+                    System Instructions{' '}
+                    <span className="font-normal text-[#9CA3AF]">
+                      (auto-generated from Step 1, fully editable)
+                    </span>
+                  </label>
+                  <textarea
+                    rows={7}
+                    value={draft.customInstructions || compiledInstructions}
+                    onChange={(e) => updateDraft('customInstructions', e.target.value)}
+                    className="w-full rounded-lg border border-[#E5E7EB] bg-white px-3.5 py-3 text-xs font-mono text-[#111827] focus:outline-none focus:ring-2 focus:ring-[#111827]/15 focus:border-[#111827] leading-relaxed"
+                  />
+                </div>
+              </section>
+            )}
+
+            {/* ==================== STEP 4: CALENDAR ==================== */}
+            {step === 4 && (
+              <section className="space-y-6">
+                <div className="flex items-start justify-between gap-4">
+                  <div>
+                    <h2 className="text-sm font-semibold text-[#111827]">
+                      Calendar &amp; Meeting Scheduling
+                    </h2>
+                    <p className="text-xs text-[#6B7280] mt-0.5">
+                      Let your agent check real availability or share a verified booking link when
+                      prospects ask for a call.
+                    </p>
+                  </div>
+                  <label className="inline-flex items-center gap-2 text-xs font-medium text-[#111827] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={draft.enableMeetingBooking}
+                      onChange={(e) => updateDraft('enableMeetingBooking', e.target.checked)}
+                      className="rounded border-[#D1D5DB] text-[#111827] focus:ring-[#111827]"
+                    />
+                    Enable booking
+                  </label>
+                </div>
+
+                {draft.enableMeetingBooking && (
+                  <>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                      <div>
+                        <label className="block text-xs font-medium text-[#111827] mb-1.5">
+                          Booking link{' '}
+                          <span className="font-normal text-[#9CA3AF]">(optional)</span>
+                        </label>
+                        <div className="relative">
+                          <Link2 className="h-4 w-4 text-[#9CA3AF] absolute left-3 top-3" />
+                          <input
+                            type="url"
+                            value={draft.bookingLink}
+                            onChange={(e) => updateDraft('bookingLink', e.target.value)}
+                            placeholder="https://cal.com/your-team/intro"
+                            className="w-full h-10 rounded-lg border border-[#E5E7EB] bg-white pl-9 pr-3 text-sm text-[#111827] placeholder:text-[#9CA3AF]"
+                          />
+                        </div>
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-medium text-[#111827] mb-1.5">
+                          Default meeting duration
+                        </label>
+                        <select
+                          value={draft.meetingDurationMins}
+                          onChange={(e) =>
+                            updateDraft('meetingDurationMins', Number(e.target.value))
+                          }
+                          className="w-full h-10 rounded-lg border border-[#E5E7EB] bg-white px-3 text-sm text-[#111827]"
+                        >
+                          <option value={15}>15 minutes</option>
+                          <option value={30}>30 minutes</option>
+                          <option value={45}>45 minutes</option>
+                          <option value={60}>60 minutes</option>
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-medium text-[#111827] mb-1.5">
+                          Workspace timezone
+                        </label>
+                        <input
+                          type="text"
+                          value={draft.timezone}
+                          onChange={(e) => updateDraft('timezone', e.target.value)}
+                          className="w-full h-10 rounded-lg border border-[#E5E7EB] bg-white px-3 text-sm text-[#111827]"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="rounded-xl border border-[#E5E7EB] bg-[#FAFAFB] p-4 flex flex-wrap items-center justify-between gap-3">
+                      <div className="flex items-center gap-2.5 text-xs text-[#4B5563]">
+                        <Calendar className="h-4 w-4 text-[#111827]" />
+                        {connectedCalendars.length > 0 ? (
+                          <span>
+                            {connectedCalendars.length} calendar integration(s) connected.
+                          </span>
+                        ) : (
+                          <span>
+                            No live calendar connected yet (Google Calendar, Outlook, Cal.com,
+                            Calendly).
+                          </span>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => navigate('/app/integrations')}
+                        className="text-xs font-medium text-[#111827] hover:underline inline-flex items-center gap-1"
+                      >
+                        Connect calendar <ExternalLink className="h-3 w-3" />
+                      </button>
+                    </div>
+                  </>
+                )}
+              </section>
+            )}
+
+            {/* ==================== STEP 5: WORKFLOWS ==================== */}
+            {step === 5 && (
+              <section className="space-y-6">
+                <div>
+                  <h2 className="text-sm font-semibold text-[#111827]">
+                    Workflows &amp; Follow-up Rules
+                  </h2>
+                  <p className="text-xs text-[#6B7280] mt-0.5">
+                    Control how this agent updates your CRM and triggers workspace automations.
+                  </p>
+                </div>
+
+                <div className="space-y-3">
+                  <label className="flex items-start gap-3 p-4 rounded-xl border border-[#E5E7EB] cursor-pointer hover:bg-[#FAFAFB]">
+                    <input
+                      type="checkbox"
+                      checked={draft.autoUpdateCrm}
+                      onChange={(e) => updateDraft('autoUpdateCrm', e.target.checked)}
+                      className="mt-0.5 rounded border-[#D1D5DB] text-[#111827]"
+                    />
+                    <div>
+                      <p className="text-sm font-medium text-[#111827]">
+                        Automatically update CRM lead status &amp; score
+                      </p>
+                      <p className="text-xs text-[#6B7280] mt-0.5">
+                        Moves interested leads to Engaged and logs structured intent scores on
+                        every reply.
+                      </p>
+                    </div>
+                  </label>
+
+                  <label className="flex items-start gap-3 p-4 rounded-xl border border-[#E5E7EB] cursor-pointer hover:bg-[#FAFAFB]">
+                    <input
+                      type="checkbox"
+                      checked={draft.escalateComplaints}
+                      onChange={(e) => updateDraft('escalateComplaints', e.target.checked)}
+                      className="mt-0.5 rounded border-[#D1D5DB] text-[#111827]"
+                    />
+                    <div>
+                      <p className="text-sm font-medium text-[#111827]">
+                        Escalate complaints &amp; unsubscribe requests automatically
+                      </p>
+                      <p className="text-xs text-[#6B7280] mt-0.5">
+                        Always flags complaints for human review and suppresses outreach on
+                        opt-outs.
+                      </p>
+                    </div>
+                  </label>
+                </div>
+
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-xs font-semibold text-[#111827]">
+                      Workspace Workflows
+                    </h3>
+                    <button
+                      type="button"
+                      onClick={() => navigate('/app/automations')}
+                      className="text-xs font-medium text-[#111827] hover:underline inline-flex items-center gap-1"
+                    >
+                      Open Workflow Builder <ExternalLink className="h-3 w-3" />
+                    </button>
+                  </div>
+                  {workflowsQuery.isLoading ? (
+                    <p className="text-xs text-[#6B7280]">Loading workflows...</p>
+                  ) : !(workflowsQuery.data ?? []).length ? (
+                    <div className="rounded-xl border border-dashed border-[#D1D5DB] p-4 text-xs text-[#6B7280]">
+                      No custom workflows created yet. You can attach follow-up workflows later
+                      from the Automations tab.
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      {(workflowsQuery.data ?? []).map((wf) => {
+                        const checked = draft.attachedWorkflowIds.includes(wf.id);
+                        return (
+                          <button
+                            key={wf.id}
+                            type="button"
+                            onClick={() => toggleWorkflow(wf.id)}
+                            className={`text-left p-3.5 rounded-xl border transition-all ${
+                              checked
+                                ? 'border-[#111827] bg-[#F8F9FB]'
+                                : 'border-[#E5E7EB] hover:border-[#D1D5DB]'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-xs font-medium text-[#111827] flex items-center gap-1.5 truncate">
+                                <Workflow className="h-3.5 w-3.5 text-[#4B5563] shrink-0" />
+                                {wf.name}
+                              </span>
+                              <span className="text-[10px] uppercase font-medium text-[#6B7280]">
+                                {wf.status}
+                              </span>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              </section>
+            )}
+
+            {/* ==================== STEP 6: APPROVALS ==================== */}
+            {step === 6 && (
+              <section className="space-y-6">
+                <div>
+                  <h2 className="text-sm font-semibold text-[#111827]">
+                    Approval Mode &amp; Safeguards
+                  </h2>
+                  <p className="text-xs text-[#6B7280] mt-0.5">
+                    Decide whether replies wait for your approval or send automatically. You can
+                    switch modes anytime.
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                  {[
+                    {
+                      mode: 'APPROVAL_REQUIRED' as const,
+                      title: "I'll review every draft",
+                      badge: 'Recommended',
+                      desc: 'Agent drafts replies and queues them in Approval Center. Nothing sends until approved.',
+                    },
+                    {
+                      mode: 'SUGGEST_ONLY' as const,
+                      title: 'Suggest only',
+                      badge: null,
+                      desc: 'Agent surfaces AI reply suggestions inside Unified Inbox for manual sending.',
+                    },
+                    {
+                      mode: 'AUTONOMOUS' as const,
+                      title: 'Send automatically',
+                      badge: null,
+                      desc: 'Agent sends replies automatically within allowlisted tools and daily limits.',
+                    },
+                  ].map((opt) => {
+                    const selected = draft.executionMode === opt.mode;
+                    return (
+                      <button
+                        key={opt.mode}
+                        type="button"
+                        onClick={() => updateDraft('executionMode', opt.mode)}
+                        className={`text-left p-4 rounded-xl border transition-all flex flex-col justify-between ${
+                          selected
+                            ? 'border-[#111827] bg-[#F8F9FB] ring-1 ring-[#111827]'
+                            : 'border-[#E5E7EB] hover:border-[#D1D5DB]'
+                        }`}
+                      >
+                        <div>
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-sm font-semibold text-[#111827]">
+                              {opt.title}
+                            </span>
+                            {opt.badge && (
+                              <span className="rounded-full bg-[#111827] text-white text-[10px] font-semibold px-2 py-0.5">
+                                {opt.badge}
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-xs text-[#6B7280] mt-2 leading-relaxed">{opt.desc}</p>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-xs font-medium text-[#111827] mb-1.5">
+                      Maximum actions per day
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={5000}
+                      value={draft.maxDailyActions}
+                      onChange={(e) => updateDraft('maxDailyActions', Number(e.target.value))}
+                      className="w-full h-10 rounded-lg border border-[#E5E7EB] bg-white px-3 text-sm text-[#111827]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-[#111827] mb-1.5">
+                      Daily AI usage budget (USD)
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={1000}
+                      value={draft.dailyBudgetUsd}
+                      onChange={(e) => updateDraft('dailyBudgetUsd', Number(e.target.value))}
+                      className="w-full h-10 rounded-lg border border-[#E5E7EB] bg-white px-3 text-sm text-[#111827]"
+                    />
+                  </div>
+                </div>
+
+                {/* Review Summary Box */}
+                <div className="rounded-xl border border-[#E5E7EB] bg-[#FAFAFB] p-4 space-y-2">
+                  <div className="flex items-center gap-2 text-xs font-semibold text-[#111827]">
+                    <ShieldCheck className="h-4 w-4 text-emerald-600" />
+                    Ready to create your Inbox Agent
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-1 text-xs">
+                    <div>
+                      <span className="text-[#6B7280] block">Agent</span>
+                      <span className="font-medium text-[#111827]">
+                        {draft.agentName || 'Unnamed Agent'}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-[#6B7280] block">Company</span>
+                      <span className="font-medium text-[#111827]">
+                        {draft.companyName || '—'}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-[#6B7280] block">Objective</span>
+                      <span className="font-medium text-[#111827]">{draft.mainObjective}</span>
+                    </div>
+                    <div>
+                      <span className="text-[#6B7280] block">Knowledge items</span>
+                      <span className="font-medium text-[#111827]">
+                        {draft.resources.length +
+                          (draft.whatCompanyDoes.trim() ? 1 : 0) +
+                          (draft.faqText.trim() ? 1 : 0)}{' '}
+                        source(s)
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              </section>
+            )}
+          </div>
+        </div>
+
+        {/* Footer Navigation Buttons */}
+        <div className="flex items-center justify-end gap-3 mt-6 pb-8">
+          <button
+            type="button"
+            onClick={handleBack}
+            className="inline-flex items-center gap-1.5 h-10 px-5 rounded-full border border-[#E5E7EB] bg-white hover:bg-[#F3F4F6] text-xs font-medium text-[#374151] transition-colors"
+          >
+            <ChevronLeft className="h-3.5 w-3.5" />
+            Back
+          </button>
+
+          <button
+            type="button"
+            disabled={createAgentMutation.isPending}
+            onClick={handleNext}
+            className="inline-flex items-center gap-1.5 h-10 px-6 rounded-full bg-[#111827] hover:bg-[#1F2937] disabled:opacity-60 text-xs font-medium text-white transition-colors"
+          >
+            {createAgentMutation.isPending ? (
+              <>
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                Creating agent...
+              </>
+            ) : step < 6 ? (
+              <>
+                Continue
+                <ChevronRight className="h-3.5 w-3.5" />
+              </>
+            ) : (
+              <>
+                <Check className="h-3.5 w-3.5" />
+                Create Inbox Agent
+              </>
+            )}
+          </button>
+        </div>
+      </main>
+    </div>
+  );
+}

@@ -547,6 +547,35 @@ aiRouter.patch(
   }
 );
 
+aiRouter.delete(
+  '/agents/:id',
+  requirePermission('agents:write'),
+  async (req: AuthenticatedRequest, res, next) => {
+    try {
+      const existing = await prisma.aIAgent.findFirst({
+        where: {
+          id: String(req.params.id),
+          organizationId: req.tenant!.organizationId,
+          deletedAt: null,
+        },
+      });
+      if (!existing) throw new NotFoundError('AIAgent');
+
+      await prisma.aIAgent.update({
+        where: { id: existing.id },
+        data: {
+          status: 'ARCHIVED',
+          deletedAt: new Date(),
+        },
+      });
+
+      res.json({ success: true, data: { id: existing.id, deleted: true } });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
 /**
  * POST /api/v1/ai/agents/:id/test — Interactive Agent Playground (NEVER sends real messages!)
  */

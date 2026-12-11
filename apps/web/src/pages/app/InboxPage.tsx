@@ -1,44 +1,79 @@
-import { useState } from 'react';
-import { Link } from 'react-router-dom';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Inbox,
   Mail,
-  MessageSquare,
-  Send,
-  StickyNote,
-  Plus,
-  Archive,
-  CheckCheck,
+  Clock,
+  Hand,
   AlertTriangle,
+  FileText,
+  Send,
+  Archive,
+  Tag,
+  Megaphone,
+  MailWarning,
+  Trash2,
+  Plus,
+  Search,
+  SlidersHorizontal,
+  Calendar,
+  History,
+  Maximize2,
+  Columns2,
+  Keyboard,
+  RefreshCw,
+  MoreHorizontal,
+  MessageSquare,
+  StickyNote,
+  CheckCheck,
   Bot,
   ArrowLeft,
+  Linkedin,
+  X,
 } from 'lucide-react';
 import { api, ApiClientError } from '../../lib/api';
 import { useAuthStore } from '../../store/auth';
 import { useToastStore } from '../../store/toast';
 import { Button } from '../../components/ui/Button';
-import { Badge, Card, EmptyState, Skeleton } from '../../components/ui/Primitives';
+import { Badge, Card, Skeleton } from '../../components/ui/Primitives';
 import {
   ActivityTimeline,
   ContactAvatar,
-  FilterDropdown,
-  SearchInput,
   StatusBadge,
   TagSelector,
   UserAssignmentDropdown,
   type ActivityEventDTO,
 } from '../../components/sales/SalesPrimitives';
 
-const LEFT_VIEWS = [
-  { id: 'all', label: 'All Conversations' },
-  { id: 'unread', label: 'Unread' },
-  { id: 'assigned_to_me', label: 'Assigned to Me' },
-  { id: 'unassigned', label: 'Unassigned' },
-  { id: 'interested', label: 'Interested' },
-  { id: 'not_interested', label: 'Not Interested' },
-  { id: 'follow_up', label: 'Follow-up Required' },
-  { id: 'archived', label: 'Archived' },
+type PrimaryFolder =
+  | 'all'
+  | 'pending_approvals'
+  | 'escalated'
+  | 'failed_sends'
+  | 'drafts'
+  | 'sent'
+  | 'archived'
+  | 'promotions'
+  | 'marketing'
+  | 'spam'
+  | 'trash';
+
+const PRIMARY_FOLDERS: Array<{ id: PrimaryFolder; label: string; icon: typeof Inbox }> = [
+  { id: 'all', label: 'All mails', icon: Inbox },
+  { id: 'pending_approvals', label: 'Pending approvals', icon: Clock },
+  { id: 'escalated', label: 'Escalated', icon: Hand },
+  { id: 'failed_sends', label: 'Failed sends', icon: AlertTriangle },
+  { id: 'drafts', label: 'Drafts', icon: FileText },
+];
+
+const SECONDARY_FOLDERS: Array<{ id: PrimaryFolder; label: string; icon: typeof Inbox }> = [
+  { id: 'sent', label: 'Sent', icon: Send },
+  { id: 'archived', label: 'Archive', icon: Archive },
+  { id: 'promotions', label: 'Promotions', icon: Tag },
+  { id: 'marketing', label: 'Marketing', icon: Megaphone },
+  { id: 'spam', label: 'Spam', icon: MailWarning },
+  { id: 'trash', label: 'Trash', icon: Trash2 },
 ];
 
 const LIFECYCLE_STATUSES = [
@@ -110,34 +145,122 @@ interface ConversationDetail {
 }
 
 export function InboxPage() {
+  const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { activeOrgId, activeWorkspaceId } = useAuthStore();
   const pushToast = useToastStore((s) => s.push);
+  const searchRef = useRef<HTMLInputElement>(null);
 
-  const [view, setView] = useState('all');
+  const [folder, setFolder] = useState<PrimaryFolder>('all');
+  const [replyFilter, setReplyFilter] = useState<'all' | 'needs_reply' | 'waiting_on_lead'>('all');
+  const [timeFilter, setTimeFilter] = useState<'any' | 'today' | '7d' | '30d'>('any');
+  const [channelFilter, setChannelFilter] = useState<'' | 'email' | 'linkedin' | 'whatsapp'>('');
+  const [layoutMode, setLayoutMode] = useState<'split' | 'focus'>('split');
   const [search, setSearch] = useState('');
-  const [channelFilter, setChannelFilter] = useState('');
+  const [showFiltersBar, setShowFiltersBar] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+
+  // Custom labels (persisted per workspace in localStorage)
+  const labelsKey = `neqtra_inbox_labels_${activeWorkspaceId || activeOrgId || 'default'}`;
+  const [labels, setLabels] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem(labelsKey);
+      return raw ? JSON.parse(raw) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [activeLabel, setActiveLabel] = useState<string | null>(null);
+  const [addingLabel, setAddingLabel] = useState(false);
+  const [newLabelName, setNewLabelName] = useState('');
+
+  // Selected conversation & composer
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [composerMode, setComposerMode] = useState<'reply' | 'note' | 'inbound'>('reply');
   const [draftText, setDraftText] = useState('');
+
+  // New conversation modal
   const [newConvOpen, setNewConvOpen] = useState(false);
   const [newConvContactId, setNewConvContactId] = useState('');
   const [newConvChannel, setNewConvChannel] = useState<'email' | 'linkedin' | 'whatsapp' | 'webhook'>('email');
   const [newConvSubject, setNewConvSubject] = useState('');
   const [newConvBody, setNewConvBody] = useState('');
 
+  // Press "/" to focus search
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (
+        e.key === '/' &&
+        document.activeElement?.tagName !== 'INPUT' &&
+        document.activeElement?.tagName !== 'TEXTAREA'
+      ) {
+        e.preventDefault();
+        searchRef.current?.focus();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  // Map UI folder to backend `view` query param
+  const apiView = useMemo(() => {
+    if (folder === 'archived') return 'archived';
+    if (folder === 'pending_approvals' || folder === 'drafts') return 'follow_up';
+    if (folder === 'escalated') return 'unread';
+    return 'all';
+  }, [folder]);
+
   const listQuery = useQuery({
-    queryKey: ['conversations', activeOrgId, activeWorkspaceId, view, search, channelFilter],
+    queryKey: ['conversations', activeOrgId, activeWorkspaceId, apiView, search, channelFilter],
     queryFn: () => {
-      const params = new URLSearchParams({ view });
-      if (search) params.set('search', search);
+      const params = new URLSearchParams({ view: apiView });
+      if (search.trim()) params.set('search', search.trim());
       if (channelFilter) params.set('channel', channelFilter);
       return api.get<ConversationListItem[]>(`/conversations?${params.toString()}`);
     },
     enabled: Boolean(activeOrgId),
   });
 
-  const activeConversationId = selectedId ?? listQuery.data?.[0]?.id ?? null;
+  // Client-side refinement for segmented pills, date range, and secondary folders
+  const filteredConversations = useMemo(() => {
+    const items = listQuery.data ?? [];
+    const now = Date.now();
+    return items.filter((c) => {
+      if (folder === 'failed_sends' || folder === 'promotions' || folder === 'marketing' || folder === 'spam' || folder === 'trash') {
+        return false;
+      }
+      if (folder === 'sent' && c.latestMessage?.direction !== 'OUTBOUND') {
+        return false;
+      }
+      if (folder === 'escalated' && c.priority !== 'HIGH' && c.priority !== 'URGENT') {
+        return false;
+      }
+      if (replyFilter === 'needs_reply') {
+        const needs =
+          c.unreadCount > 0 ||
+          c.status === 'WAITING_FOR_TEAM' ||
+          c.latestMessage?.direction === 'INBOUND';
+        if (!needs) return false;
+      }
+      if (replyFilter === 'waiting_on_lead') {
+        const waiting =
+          c.status === 'WAITING_FOR_CUSTOMER' || c.latestMessage?.direction === 'OUTBOUND';
+        if (!waiting) return false;
+      }
+      if (timeFilter !== 'any' && c.lastMessageAt) {
+        const ageMs = now - new Date(c.lastMessageAt).getTime();
+        if (timeFilter === 'today' && ageMs > 24 * 60 * 60 * 1000) return false;
+        if (timeFilter === '7d' && ageMs > 7 * 24 * 60 * 60 * 1000) return false;
+        if (timeFilter === '30d' && ageMs > 30 * 24 * 60 * 60 * 1000) return false;
+      }
+      return true;
+    });
+  }, [listQuery.data, folder, replyFilter, timeFilter]);
+
+  const activeConversationId =
+    selectedId && filteredConversations.some((c) => c.id === selectedId)
+      ? selectedId
+      : filteredConversations[0]?.id ?? null;
 
   const detailQuery = useQuery({
     queryKey: ['conversation', activeConversationId],
@@ -187,9 +310,10 @@ export function InboxPage() {
     },
     onError: (err) => {
       pushToast({
-        title: err instanceof ApiClientError && err.code === 'CHANNEL_CONNECTION_REQUIRED'
-          ? 'Channel connection required'
-          : 'Action failed',
+        title:
+          err instanceof ApiClientError && err.code === 'CHANNEL_CONNECTION_REQUIRED'
+            ? 'Channel connection required'
+            : 'Action failed',
         description: err instanceof ApiClientError ? err.message : 'Unable to send message',
         variant: 'warning',
       });
@@ -260,523 +384,858 @@ export function InboxPage() {
     },
     onError: (err) => {
       pushToast({
-        title: 'AI Reply failed',
-        description: err instanceof ApiClientError ? err.message : 'Configure an AI provider in AI Agents → Providers',
+        title: 'AI reply generation failed',
+        description:
+          err instanceof ApiClientError
+            ? err.message
+            : 'Configure an AI provider in AI Agents first',
         variant: 'warning',
       });
     },
   });
 
+  const handleSaveNewLabel = () => {
+    const clean = newLabelName.trim();
+    if (!clean) return;
+    if (!labels.includes(clean)) {
+      const updated = [...labels, clean];
+      setLabels(updated);
+      try {
+        localStorage.setItem(labelsKey, JSON.stringify(updated));
+      } catch {
+        // ignore storage errors
+      }
+    }
+    setNewLabelName('');
+    setAddingLabel(false);
+  };
+
   const detail = detailQuery.data;
+  const teamMembers = teamQuery.data?.members ?? [];
 
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-display font-bold text-[#111827]">Unified Inbox</h1>
-          <p className="text-xs text-[#6B7280] mt-0.5">
-            Real-time multi-channel sales conversations with provider-verified delivery.
-          </p>
-        </div>
-        <Button size="sm" onClick={() => setNewConvOpen(true)}>
-          <Plus className="h-3.5 w-3.5" /> New Conversation
-        </Button>
-      </div>
-
-      {/* 3-Panel Responsive Layout */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 min-h-[calc(100vh-12.5rem)]">
-        {/* LEFT PANEL: Views */}
-        <Card className="lg:col-span-2 p-2.5 h-fit lg:h-full">
-          <p className="px-2.5 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-[#9CA3AF]">
-            Inbox Views
-          </p>
-          <div className="flex lg:flex-col gap-1 overflow-x-auto">
-            {LEFT_VIEWS.map((v) => (
+    <div className="h-[calc(100vh-3.5rem)] flex bg-white overflow-hidden">
+      {/* ==================== LEFT INBOX FOLDER RAIL ==================== */}
+      <aside className="hidden md:flex flex-col w-[212px] shrink-0 border-r border-[#E5E7EB] bg-[#FAFAFA]">
+        {/* Primary Folders */}
+        <div className="p-2.5 space-y-0.5">
+          {PRIMARY_FOLDERS.map((item) => {
+            const Icon = item.icon;
+            const active = folder === item.id && !activeLabel;
+            return (
               <button
-                key={v.id}
+                key={item.id}
+                type="button"
                 onClick={() => {
-                  setView(v.id);
-                  setSelectedId(null);
+                  setFolder(item.id);
+                  setActiveLabel(null);
                 }}
-                className={`text-left px-2.5 py-2 rounded-lg text-xs font-medium whitespace-nowrap transition-colors ${
-                  view === v.id
-                    ? 'bg-[#111827] text-white'
-                    : 'text-[#4B5563] hover:bg-[#F1F3F6] hover:text-[#111827]'
+                className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-[13px] transition-colors ${
+                  active
+                    ? 'bg-white text-[#111827] font-semibold border border-[#E5E7EB] shadow-[0_1px_2px_rgba(16,24,40,0.03)]'
+                    : 'text-[#4B5563] font-medium hover:bg-[#F1F3F6] hover:text-[#111827] border border-transparent'
                 }`}
               >
-                {v.label}
+                <Icon className="h-4 w-4 shrink-0 text-[#4B5563]" />
+                <span className="truncate">{item.label}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Labels Section */}
+        <div className="px-3.5 pt-4 pb-3 flex-1 overflow-y-auto">
+          <div className="flex items-center justify-between mb-2">
+            <span className="text-[11px] font-semibold text-[#6B7280]">Labels</span>
+            <button
+              type="button"
+              onClick={() => setAddingLabel((v) => !v)}
+              aria-label="Add label"
+              className="text-[#9CA3AF] hover:text-[#111827] p-0.5 rounded transition-colors"
+            >
+              <Plus className="h-3.5 w-3.5" />
+            </button>
+          </div>
+
+          {addingLabel && (
+            <div className="flex items-center gap-1 mb-2">
+              <input
+                type="text"
+                autoFocus
+                value={newLabelName}
+                onChange={(e) => setNewLabelName(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') handleSaveNewLabel();
+                  if (e.key === 'Escape') setAddingLabel(false);
+                }}
+                placeholder="Label name"
+                className="flex-1 min-w-0 h-7 rounded-md border border-[#E5E7EB] bg-white px-2 text-xs text-[#111827] focus:outline-none focus:border-[#111827]"
+              />
+              <button
+                type="button"
+                onClick={handleSaveNewLabel}
+                className="h-7 px-2 rounded-md bg-[#111827] text-white text-[11px] font-medium"
+              >
+                Add
+              </button>
+            </div>
+          )}
+
+          {labels.length > 0 && (
+            <div className="space-y-0.5 mb-2">
+              {labels.map((lbl) => (
+                <button
+                  key={lbl}
+                  type="button"
+                  onClick={() => setActiveLabel(activeLabel === lbl ? null : lbl)}
+                  className={`w-full flex items-center gap-2 px-2 py-1.5 rounded-lg text-xs transition-colors ${
+                    activeLabel === lbl
+                      ? 'bg-white border border-[#E5E7EB] text-[#111827] font-semibold'
+                      : 'text-[#4B5563] hover:bg-[#F1F3F6]'
+                  }`}
+                >
+                  <Tag className="h-3.5 w-3.5 text-[#9CA3AF]" />
+                  <span className="truncate">{lbl}</span>
+                </button>
+              ))}
+            </div>
+          )}
+
+          <button
+            type="button"
+            onClick={() => setAddingLabel(true)}
+            className="flex items-center gap-2 px-1 py-1.5 text-xs text-[#9CA3AF] hover:text-[#374151] transition-colors"
+          >
+            <span className="h-4 w-4 rounded-full border border-dashed border-[#D1D5DB] flex items-center justify-center">
+              <Plus className="h-2.5 w-2.5" />
+            </span>
+            New label
+          </button>
+        </div>
+
+        {/* Secondary Bottom Folders */}
+        <div className="border-t border-[#E5E7EB] p-2.5 space-y-0.5">
+          {SECONDARY_FOLDERS.map((item) => {
+            const Icon = item.icon;
+            const active = folder === item.id && !activeLabel;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => {
+                  setFolder(item.id);
+                  setActiveLabel(null);
+                }}
+                className={`w-full flex items-center gap-2.5 px-3 py-1.5 rounded-lg text-[13px] transition-colors ${
+                  active
+                    ? 'bg-white text-[#111827] font-semibold border border-[#E5E7EB]'
+                    : 'text-[#6B7280] font-medium hover:bg-[#F1F3F6] hover:text-[#111827] border border-transparent'
+                }`}
+              >
+                <Icon className="h-3.5 w-3.5 shrink-0 text-[#6B7280]" />
+                <span className="truncate">{item.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      </aside>
+
+      {/* ==================== RIGHT MAIN INBOX AREA ==================== */}
+      <div className="flex-1 flex flex-col min-w-0 bg-white">
+        {/* Top Action Toolbar */}
+        <div className="px-4 py-2.5 border-b border-[#EFEFF2] flex flex-wrap items-center justify-between gap-2.5 bg-white">
+          <div className="flex flex-wrap items-center gap-2 flex-1 min-w-0">
+            {/* Search Input with "/" hint + Filters */}
+            <div className="flex items-center h-9 flex-1 min-w-[200px] max-w-[360px] rounded-xl border border-[#E5E7EB] bg-[#FAFAFB] px-3 gap-2 focus-within:bg-white focus-within:border-[#111827] transition-colors">
+              <Search className="h-4 w-4 text-[#9CA3AF] shrink-0" />
+              <input
+                ref={searchRef}
+                type="text"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search messages..."
+                className="flex-1 min-w-0 bg-transparent text-xs text-[#111827] placeholder:text-[#9CA3AF] focus:outline-none"
+              />
+              <kbd className="hidden sm:inline-flex items-center justify-center h-5 w-5 rounded border border-[#E5E7EB] bg-white text-[10px] font-mono text-[#6B7280]">
+                /
+              </kbd>
+              <button
+                type="button"
+                onClick={() => setShowFiltersBar((v) => !v)}
+                className={`inline-flex items-center gap-1 text-xs font-medium pl-2 border-l border-[#E5E7EB] transition-colors ${
+                  showFiltersBar ? 'text-[#111827]' : 'text-[#4B5563] hover:text-[#111827]'
+                }`}
+              >
+                <span>Filters</span>
+                <SlidersHorizontal className="h-3.5 w-3.5" />
+              </button>
+            </div>
+
+            {/* Segmented Reply Filter */}
+            <div className="inline-flex items-center rounded-xl bg-[#F3F4F6] p-0.5 text-xs">
+              {[
+                { id: 'all' as const, label: 'All' },
+                { id: 'needs_reply' as const, label: 'Needs reply' },
+                { id: 'waiting_on_lead' as const, label: 'Waiting on lead' },
+              ].map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setReplyFilter(opt.id)}
+                  className={`px-2.5 py-1.5 rounded-lg font-medium transition-colors whitespace-nowrap ${
+                    replyFilter === opt.id
+                      ? 'bg-white text-[#111827] shadow-sm'
+                      : 'text-[#6B7280] hover:text-[#111827]'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+
+            {/* Date Filter */}
+            <div className="relative inline-flex items-center h-9 rounded-xl border border-[#E5E7EB] bg-white px-2.5 gap-1.5">
+              <Calendar className="h-3.5 w-3.5 text-[#6B7280]" />
+              <select
+                aria-label="Time filter"
+                value={timeFilter}
+                onChange={(e) => setTimeFilter(e.target.value as typeof timeFilter)}
+                className="bg-transparent text-xs font-medium text-[#111827] focus:outline-none pr-1"
+              >
+                <option value="any">Any time</option>
+                <option value="today">Today</option>
+                <option value="7d">Last 7 days</option>
+                <option value="30d">Last 30 days</option>
+              </select>
+            </div>
+
+            {/* View Imports / New Conversation */}
+            <button
+              type="button"
+              onClick={() => setNewConvOpen(true)}
+              className="inline-flex items-center gap-1.5 h-9 px-3 rounded-xl border border-[#E5E7EB] bg-white hover:bg-[#F8F9FB] text-xs font-medium text-[#111827] transition-colors"
+            >
+              <History className="h-3.5 w-3.5 text-[#4B5563]" />
+              <span>New thread</span>
+            </button>
+          </div>
+
+          {/* Right Toolbar Controls: Focus/Split + Utility Icons */}
+          <div className="flex items-center gap-1.5 shrink-0">
+            <div className="inline-flex items-center rounded-xl bg-[#F3F4F6] p-0.5 text-xs">
+              <button
+                type="button"
+                onClick={() => setLayoutMode('focus')}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg font-medium transition-colors ${
+                  layoutMode === 'focus'
+                    ? 'bg-white text-[#111827] shadow-sm'
+                    : 'text-[#6B7280] hover:text-[#111827]'
+                }`}
+              >
+                <Maximize2 className="h-3 w-3" />
+                Focus
+              </button>
+              <button
+                type="button"
+                onClick={() => setLayoutMode('split')}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg font-medium transition-colors ${
+                  layoutMode === 'split'
+                    ? 'bg-white text-[#111827] shadow-sm'
+                    : 'text-[#6B7280] hover:text-[#111827]'
+                }`}
+              >
+                <Columns2 className="h-3 w-3" />
+                Split
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setShortcutsOpen((v) => !v)}
+              title="Keyboard shortcuts"
+              className="h-8 w-8 rounded-lg text-[#4B5563] hover:bg-[#F3F4F6] hover:text-[#111827] flex items-center justify-center transition-colors"
+            >
+              <Keyboard className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => listQuery.refetch()}
+              title="Refresh inbox"
+              className="h-8 w-8 rounded-lg text-[#4B5563] hover:bg-[#F3F4F6] hover:text-[#111827] flex items-center justify-center transition-colors"
+            >
+              <RefreshCw
+                className={`h-4 w-4 ${listQuery.isFetching ? 'animate-spin' : ''}`}
+              />
+            </button>
+            <button
+              type="button"
+              onClick={() => navigate('/app/integrations')}
+              title="Channel settings"
+              className="h-8 w-8 rounded-lg text-[#4B5563] hover:bg-[#F3F4F6] hover:text-[#111827] flex items-center justify-center transition-colors"
+            >
+              <MoreHorizontal className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+
+        {/* Optional Expanded Filter Strip */}
+        {showFiltersBar && (
+          <div className="px-4 py-2 border-b border-[#EFEFF2] bg-[#FAFAFB] flex flex-wrap items-center gap-2 text-xs">
+            <span className="text-[#6B7280] font-medium">Quick views:</span>
+            {['all', 'pending_approvals', 'escalated', 'archived'].map((f) => (
+              <button
+                key={f}
+                type="button"
+                onClick={() => setFolder(f as PrimaryFolder)}
+                className={`px-2.5 py-1 rounded-full border transition-colors ${
+                  folder === f
+                    ? 'bg-[#111827] text-white border-[#111827]'
+                    : 'bg-white text-[#4B5563] border-[#E5E7EB] hover:border-[#D1D5DB]'
+                }`}
+              >
+                {f.replace(/_/g, ' ')}
               </button>
             ))}
+            {(search || channelFilter || replyFilter !== 'all' || timeFilter !== 'any') && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSearch('');
+                  setChannelFilter('');
+                  setReplyFilter('all');
+                  setTimeFilter('any');
+                  setFolder('all');
+                }}
+                className="ml-auto text-xs font-medium text-[#111827] hover:underline"
+              >
+                Reset filters
+              </button>
+            )}
           </div>
-        </Card>
+        )}
 
-        {/* MIDDLE PANEL: Conversation List */}
-        <Card
-          className={`lg:col-span-4 flex flex-col overflow-hidden ${
-            selectedId ? 'hidden lg:flex' : 'flex'
-          }`}
-        >
-          <div className="p-3 border-b border-[#E5E7EB] space-y-2">
-            <SearchInput
-              value={search}
-              onChange={setSearch}
-              placeholder="Search contact, email, subject..."
-            />
-            <div className="flex gap-2">
-              <FilterDropdown
-                label="Channel"
-                value={channelFilter}
-                onChange={setChannelFilter}
-                options={[
-                  { label: 'Email', value: 'email' },
-                  { label: 'LinkedIn', value: 'linkedin' },
-                  { label: 'WhatsApp', value: 'whatsapp' },
-                  { label: 'Webhook', value: 'webhook' },
-                ]}
-              />
-            </div>
+        {/* Channel Tab Bar */}
+        <div className="px-4 border-b border-[#E5E7EB] flex items-center justify-between gap-3 bg-white">
+          <div className="flex items-center">
+            {[
+              { id: '' as const, label: 'All', icon: 'all' },
+              { id: 'email' as const, label: 'Email', icon: 'email' },
+              { id: 'linkedin' as const, label: 'LinkedIn', icon: 'linkedin' },
+              { id: 'whatsapp' as const, label: 'WhatsApp', icon: 'whatsapp' },
+            ].map((tab) => {
+              const active = channelFilter === tab.id;
+              return (
+                <button
+                  key={tab.id || 'all'}
+                  type="button"
+                  onClick={() => setChannelFilter(tab.id)}
+                  className={`relative px-4 py-2.5 text-xs font-medium flex items-center gap-1.5 border-r border-[#F1F3F6] transition-colors ${
+                    active
+                      ? 'text-[#111827] font-semibold bg-white'
+                      : 'text-[#6B7280] hover:text-[#111827] hover:bg-[#FAFAFB]'
+                  }`}
+                >
+                  {active && (
+                    <span className="absolute top-0 inset-x-0 h-[2px] bg-[#111827]" />
+                  )}
+                  {tab.icon === 'all' && (
+                    <span className="inline-flex items-center gap-1">
+                      <Mail className="h-3.5 w-3.5 text-[#374151]" />
+                      <Linkedin className="h-3.5 w-3.5 text-[#0A66C2]" />
+                    </span>
+                  )}
+                  {tab.icon === 'email' && <Mail className="h-3.5 w-3.5" />}
+                  {tab.icon === 'linkedin' && <Linkedin className="h-3.5 w-3.5 text-[#0A66C2]" />}
+                  {tab.icon === 'whatsapp' && (
+                    <MessageSquare className="h-3.5 w-3.5 text-emerald-600" />
+                  )}
+                  <span>{tab.label}</span>
+                </button>
+              );
+            })}
+            <button
+              type="button"
+              onClick={() => navigate('/app/integrations')}
+              title="Connect another channel"
+              className="px-3 py-2.5 text-[#6B7280] hover:text-[#111827] hover:bg-[#FAFAFB] transition-colors"
+            >
+              <Plus className="h-3.5 w-3.5" />
+            </button>
           </div>
 
-          <div className="flex-1 overflow-y-auto divide-y divide-[#E5E7EB]">
-            {listQuery.isLoading ? (
-              <div className="p-4 space-y-3">
-                <Skeleton className="h-16 w-full" />
-                <Skeleton className="h-16 w-full" />
-                <Skeleton className="h-16 w-full" />
-              </div>
-            ) : !listQuery.data?.length ? (
-              <EmptyState
-                icon={<Inbox className="h-5 w-5" />}
-                title="No conversations in this view"
-                description="Create a conversation or wait for incoming replies from connected channels."
-                action={
-                  <Button size="sm" variant="secondary" onClick={() => setNewConvOpen(true)}>
-                    Create Conversation
-                  </Button>
-                }
-              />
-            ) : (
-              listQuery.data.map((conv) => {
-                const isSelected = conv.id === activeConversationId;
+          {/* Right Quick Filter Pills */}
+          <div className="hidden sm:flex items-center gap-2 py-1.5">
+            <button
+              type="button"
+              onClick={() =>
+                setFolder(folder === 'pending_approvals' ? 'all' : 'pending_approvals')
+              }
+              className={`inline-flex items-center gap-1.5 h-7 px-3 rounded-full border text-xs font-medium transition-colors ${
+                folder === 'pending_approvals'
+                  ? 'border-[#111827] bg-[#111827] text-white'
+                  : 'border-[#E5E7EB] bg-white text-[#374151] hover:bg-[#F8F9FB]'
+              }`}
+            >
+              <Clock className="h-3 w-3" />
+              Pending approval
+            </button>
+            <button
+              type="button"
+              onClick={() => setFolder(folder === 'escalated' ? 'all' : 'escalated')}
+              className={`inline-flex items-center gap-1.5 h-7 px-3 rounded-full border text-xs font-medium transition-colors ${
+                folder === 'escalated'
+                  ? 'border-[#111827] bg-[#111827] text-white'
+                  : 'border-[#E5E7EB] bg-white text-[#374151] hover:bg-[#F8F9FB]'
+              }`}
+            >
+              <Hand className="h-3 w-3" />
+              Escalated
+            </button>
+          </div>
+        </div>
+
+        {/* ==================== MAIN CONVERSATION BODY ==================== */}
+        {listQuery.isLoading ? (
+          <div className="flex-1 p-6 space-y-3">
+            <Skeleton className="h-16 w-full" />
+            <Skeleton className="h-16 w-full" />
+            <Skeleton className="h-16 w-full" />
+          </div>
+        ) : filteredConversations.length === 0 ? (
+          /* Clean Empty State matching screenshot */
+          <div className="flex-1 flex flex-col items-center justify-center p-8 text-center">
+            <Mail className="h-10 w-10 text-[#9CA3AF] stroke-[1.5] mb-3" />
+            <p className="text-sm font-medium text-[#6B7280]">No conversations found</p>
+          </div>
+        ) : (
+          <div className="flex-1 flex min-h-0 overflow-hidden">
+            {/* Thread List Pane */}
+            <div
+              className={`${
+                layoutMode === 'focus' && selectedId ? 'hidden' : 'flex'
+              } flex-col ${
+                layoutMode === 'split' ? 'w-full lg:w-[340px] border-r border-[#E5E7EB]' : 'w-full'
+              } overflow-y-auto shrink-0`}
+            >
+              {filteredConversations.map((c) => {
+                const isSelected = c.id === activeConversationId;
+                const fullName = `${c.contact.firstName} ${c.contact.lastName ?? ''}`.trim();
                 return (
                   <button
-                    key={conv.id}
-                    onClick={() => setSelectedId(conv.id)}
-                    className={`w-full text-left p-3.5 transition-colors flex items-start gap-3 ${
-                      isSelected ? 'bg-[#F1F3F6]' : 'hover:bg-[#F8F9FB]'
+                    key={c.id}
+                    type="button"
+                    onClick={() => setSelectedId(c.id)}
+                    className={`w-full text-left px-4 py-3.5 border-b border-[#F1F3F6] transition-colors ${
+                      isSelected ? 'bg-[#F8F9FB]' : 'hover:bg-[#FAFAFB]'
                     }`}
                   >
-                    <ContactAvatar
-                      firstName={conv.contact.firstName}
-                      lastName={conv.contact.lastName}
-                      size="sm"
-                    />
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center justify-between gap-2">
-                        <p className="text-xs font-semibold text-[#111827] truncate">
-                          {conv.contact.firstName} {conv.contact.lastName ?? ''}
-                        </p>
-                        {conv.unreadCount > 0 && (
-                          <span className="h-4 min-w-[16px] px-1 rounded-full bg-[#2563EB] text-white text-[10px] font-semibold flex items-center justify-center">
-                            {conv.unreadCount}
+                    <div className="flex items-start gap-2.5">
+                      <ContactAvatar
+                        firstName={c.contact.firstName}
+                        lastName={c.contact.lastName}
+                        size="sm"
+                      />
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center justify-between gap-2">
+                          <span
+                            className={`text-xs truncate ${
+                              c.unreadCount > 0
+                                ? 'font-bold text-[#111827]'
+                                : 'font-semibold text-[#111827]'
+                            }`}
+                          >
+                            {fullName}
                           </span>
-                        )}
-                      </div>
-                      <p className="text-[11px] text-[#6B7280] truncate">
-                        {conv.contact.company ? `${conv.contact.company} · ` : ''}
-                        {conv.contact.email}
-                      </p>
-                      <p className="text-xs text-[#4B5563] truncate mt-1">
-                        {conv.latestMessage?.bodyText ?? conv.subject ?? 'No messages yet'}
-                      </p>
-                      <div className="flex items-center gap-1.5 mt-2 flex-wrap">
-                        <Badge variant="neutral" className="text-[10px] py-0">
-                          {conv.channel}
-                        </Badge>
-                        <StatusBadge status={conv.status} />
-                        {conv.lead && (
-                          <span className="text-[10px] text-[#6B7280]">{conv.lead.status}</span>
-                        )}
+                          <span className="text-[10px] text-[#9CA3AF] shrink-0">
+                            {c.lastMessageAt
+                              ? new Date(c.lastMessageAt).toLocaleDateString()
+                              : ''}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-[#6B7280] truncate">
+                          {c.contact.company ?? c.contact.email}
+                        </p>
+                        <p className="text-xs text-[#4B5563] line-clamp-1 mt-1">
+                          {c.latestMessage?.bodyText ?? c.subject ?? 'No messages yet'}
+                        </p>
+                        <div className="flex items-center justify-between gap-2 mt-2">
+                          <span className="inline-flex items-center gap-1 text-[10px] uppercase tracking-wider text-[#6B7280]">
+                            <Mail className="h-3 w-3" /> {c.channel}
+                          </span>
+                          <div className="flex items-center gap-1.5">
+                            {c.unreadCount > 0 && (
+                              <span className="h-2 w-2 rounded-full bg-[#111827]" />
+                            )}
+                            <StatusBadge status={c.status} />
+                          </div>
+                        </div>
                       </div>
                     </div>
                   </button>
                 );
-              })
-            )}
-          </div>
-        </Card>
+              })}
+            </div>
 
-        {/* RIGHT PANEL: Thread + Composer + Details */}
-        <Card
-          className={`lg:col-span-6 flex flex-col overflow-hidden ${
-            !selectedId ? 'hidden lg:flex' : 'flex'
-          }`}
-        >
-          {!activeConversationId || !detail ? (
-            <EmptyState
-              icon={<MessageSquare className="h-5 w-5" />}
-              title="Select a conversation"
-              description="Choose a thread from the list to inspect full message history, contact details, internal notes, and activity timeline."
-            />
-          ) : (
-            <div className="flex flex-col h-full">
-              {/* Thread Header */}
-              <div className="p-4 border-b border-[#E5E7EB] flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <button
-                    onClick={() => setSelectedId(null)}
-                    className="lg:hidden p-1 rounded hover:bg-[#F1F3F6]"
-                    aria-label="Back to list"
-                  >
-                    <ArrowLeft className="h-4 w-4" />
-                  </button>
-                  <ContactAvatar
-                    firstName={detail.contact.firstName}
-                    lastName={detail.contact.lastName}
-                  />
-                  <div className="min-w-0">
-                    <h2 className="text-sm font-semibold text-[#111827] truncate">
-                      {detail.contact.firstName} {detail.contact.lastName ?? ''}
-                    </h2>
-                    <p className="text-xs text-[#6B7280] truncate">
-                      {detail.contact.email}
-                      {detail.contact.company ? ` · ${detail.contact.company}` : ''}
-                    </p>
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-2 flex-wrap">
-                  <select
-                    aria-label="Conversation status"
-                    value={detail.status}
-                    onChange={(e) => updateConvMutation.mutate({ status: e.target.value })}
-                    className="h-8 rounded-lg border border-[#E5E7EB] bg-white px-2 text-xs font-medium text-[#111827]"
-                  >
-                    {LIFECYCLE_STATUSES.map((s) => (
-                      <option key={s} value={s}>
-                        {s.replace(/_/g, ' ')}
-                      </option>
-                    ))}
-                  </select>
-
-                  <UserAssignmentDropdown
-                    value={detail.assignedToId}
-                    members={teamQuery.data?.members ?? []}
-                    onChange={(uid) => assignMutation.mutate(uid)}
-                  />
-
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    onClick={() =>
-                      updateConvMutation.mutate({
-                        unreadCount: detail.unreadCount > 0 ? 0 : 1,
-                      })
-                    }
-                    title={detail.unreadCount > 0 ? 'Mark as read' : 'Mark as unread'}
-                  >
-                    <CheckCheck className="h-3.5 w-3.5" />
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    onClick={() =>
-                      updateConvMutation.mutate({
-                        status: detail.status === 'ARCHIVED' ? 'OPEN' : 'ARCHIVED',
-                      })
-                    }
-                    title={detail.status === 'ARCHIVED' ? 'Unarchive' : 'Archive'}
-                  >
-                    <Archive className="h-3.5 w-3.5" />
-                  </Button>
-                </div>
-              </div>
-
-              {/* Channel Connection Banner (honest state, never simulated) */}
-              {!detail.channelConnection.connected && (
-                <div className="px-4 py-2.5 bg-[#FFFBEB] border-b border-[#FDE68A] flex items-center justify-between gap-3">
-                  <div className="flex items-center gap-2 text-xs text-[#92400E]">
-                    <AlertTriangle className="h-4 w-4 shrink-0" />
-                    <span>{detail.channelConnection.message}</span>
-                  </div>
-                  <Link
-                    to="/app/integrations"
-                    className="text-xs font-semibold text-[#92400E] underline whitespace-nowrap"
-                  >
-                    Integrations
-                  </Link>
-                </div>
-              )}
-
-              {/* Split Body: Messages + Right Metadata Sidebar */}
-              <div className="flex-1 grid grid-cols-1 xl:grid-cols-12 min-h-0 overflow-hidden">
-                {/* Messages & Composer */}
-                <div className="xl:col-span-8 flex flex-col border-b xl:border-b-0 xl:border-r border-[#E5E7EB] min-h-[340px]">
-                  <div className="flex-1 overflow-y-auto p-4 space-y-3">
-                    {detail.messages.length === 0 ? (
-                      <p className="text-xs text-[#6B7280] text-center py-8">
-                        No messages in this conversation yet.
+            {/* Reading & Reply Pane */}
+            {detail && (layoutMode === 'split' || selectedId) && (
+              <div className="flex-1 flex flex-col min-w-0 overflow-hidden bg-white">
+                {/* Thread Header */}
+                <div className="px-5 py-3 border-b border-[#E5E7EB] flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    {layoutMode === 'focus' && (
+                      <button
+                        type="button"
+                        onClick={() => setSelectedId(null)}
+                        className="p-1.5 rounded-lg text-[#6B7280] hover:bg-[#F3F4F6]"
+                      >
+                        <ArrowLeft className="h-4 w-4" />
+                      </button>
+                    )}
+                    <ContactAvatar
+                      firstName={detail.contact.firstName}
+                      lastName={detail.contact.lastName}
+                      size="sm"
+                    />
+                    <div className="min-w-0">
+                      <h2 className="text-sm font-semibold text-[#111827] truncate">
+                        {detail.subject ??
+                          `${detail.contact.firstName} ${detail.contact.lastName ?? ''}`}
+                      </h2>
+                      <p className="text-[11px] text-[#6B7280] truncate">
+                        {detail.contact.email} · {detail.channel.toUpperCase()}
                       </p>
-                    ) : (
-                      detail.messages.map((m) => {
-                        const isInbound = m.direction === 'INBOUND';
-                        return (
-                          <div
-                            key={m.id}
-                            className={`flex flex-col ${isInbound ? 'items-start' : 'items-end'}`}
-                          >
-                            <div
-                              className={`max-w-[85%] rounded-xl px-3.5 py-2.5 text-xs leading-relaxed ${
-                                isInbound
-                                  ? 'bg-[#F1F3F6] text-[#111827] border border-[#E5E7EB]'
-                                  : 'bg-[#111827] text-white'
-                              }`}
-                            >
-                              <p className="whitespace-pre-wrap">{m.bodyText}</p>
-                            </div>
-                            <span className="text-[10px] text-[#9CA3AF] mt-1">
-                              {isInbound
-                                ? detail.contact.firstName
-                                : m.senderUser?.fullName ?? 'Team'}{' '}
-                              · {new Date(m.sentAt).toLocaleTimeString()} · {m.deliveryStatus}
-                            </span>
-                          </div>
-                        );
-                      })
-                    )}
-
-                    {/* Internal Notes */}
-                    {detail.internalNotes.length > 0 && (
-                      <div className="pt-3 border-t border-dashed border-[#E5E7EB] space-y-2">
-                        <p className="text-[10px] font-semibold uppercase tracking-wider text-[#9CA3AF]">
-                          Internal Notes
-                        </p>
-                        {detail.internalNotes.map((n) => (
-                          <div
-                            key={n.id}
-                            className="p-2.5 rounded-lg bg-[#FFFBEB] border border-[#FDE68A] text-xs text-[#78350F]"
-                          >
-                            <p>{n.content}</p>
-                            <p className="text-[10px] text-[#B45309] mt-1">
-                              {n.author.fullName} · {new Date(n.createdAt).toLocaleString()}
-                            </p>
-                          </div>
-                        ))}
-                      </div>
-                    )}
+                    </div>
                   </div>
 
-                  {/* Live Stage 3 AI Reply Generation Bar */}
-                  <div className="px-4 py-2 bg-[#F8F9FB] border-t border-[#E5E7EB] flex items-center justify-between gap-2 text-[11px] text-[#4B5563]">
-                    <span className="flex items-center gap-2">
-                      <Bot className="h-3.5 w-3.5 text-[#111827] shrink-0" />
-                      <span>
-                        <strong>AI Sales Intelligence:</strong> Generate RAG-grounded reply & classify intent
-                      </span>
-                    </span>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <select
+                      aria-label="Conversation status"
+                      value={detail.status}
+                      onChange={(e) => updateConvMutation.mutate({ status: e.target.value })}
+                      className="h-8 rounded-lg border border-[#E5E7EB] bg-white px-2 text-xs text-[#374151]"
+                    >
+                      {LIFECYCLE_STATUSES.map((s) => (
+                        <option key={s} value={s}>
+                          {s.replace(/_/g, ' ')}
+                        </option>
+                      ))}
+                    </select>
+                    <UserAssignmentDropdown
+                      members={teamMembers}
+                      value={detail.assignedToId}
+                      onChange={(uid) => assignMutation.mutate(uid)}
+                    />
                     <Button
                       size="sm"
                       variant="secondary"
-                      loading={generateAiReplyMutation.isPending}
-                      onClick={() => generateAiReplyMutation.mutate()}
+                      onClick={() =>
+                        updateConvMutation.mutate({
+                          status: detail.status === 'ARCHIVED' ? 'OPEN' : 'ARCHIVED',
+                        })
+                      }
                     >
-                      Generate AI Reply
+                      <Archive className="h-3.5 w-3.5" />
                     </Button>
-                  </div>
-
-                  {/* Composer */}
-                  <div className="p-3 border-t border-[#E5E7EB] bg-white space-y-2">
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => setComposerMode('reply')}
-                        className={`px-2.5 py-1 rounded-md text-xs font-medium flex items-center gap-1 ${
-                          composerMode === 'reply'
-                            ? 'bg-[#111827] text-white'
-                            : 'text-[#4B5563] hover:bg-[#F1F3F6]'
-                        }`}
-                      >
-                        <Mail className="h-3 w-3" /> Reply
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setComposerMode('note')}
-                        className={`px-2.5 py-1 rounded-md text-xs font-medium flex items-center gap-1 ${
-                          composerMode === 'note'
-                            ? 'bg-[#FFFBEB] text-[#92400E] border border-[#FDE68A]'
-                            : 'text-[#4B5563] hover:bg-[#F1F3F6]'
-                        }`}
-                      >
-                        <StickyNote className="h-3 w-3" /> Internal Note
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setComposerMode('inbound')}
-                        className={`px-2.5 py-1 rounded-md text-xs font-medium ${
-                          composerMode === 'inbound'
-                            ? 'bg-[#EFF6FF] text-[#1D4ED8] border border-[#BFDBFE]'
-                            : 'text-[#4B5563] hover:bg-[#F1F3F6]'
-                        }`}
-                      >
-                        Record Inbound
-                      </button>
-                    </div>
-                    <div className="flex gap-2">
-                      <textarea
-                        rows={2}
-                        value={draftText}
-                        onChange={(e) => setDraftText(e.target.value)}
-                        placeholder={
-                          composerMode === 'note'
-                            ? 'Add a private internal note for your sales team...'
-                            : composerMode === 'inbound'
-                              ? 'Record an incoming customer message for this thread...'
-                              : 'Write a reply...'
-                        }
-                        className="flex-1 rounded-lg border border-[#E5E7EB] p-2.5 text-xs focus:outline-none focus:border-[#2563EB] resize-none"
-                      />
-                      <Button
-                        size="sm"
-                        loading={sendMessageMutation.isPending}
-                        disabled={!draftText.trim()}
-                        onClick={() => sendMessageMutation.mutate()}
-                        className="self-end"
-                      >
-                        <Send className="h-3.5 w-3.5" />
-                      </Button>
-                    </div>
                   </div>
                 </div>
 
-                {/* Right Context Column: Lead Info, Tags, Timeline */}
-                <div className="xl:col-span-4 overflow-y-auto p-4 space-y-5 bg-[#F8F9FB]/50">
-                  <div>
-                    <p className="text-[10px] font-semibold uppercase tracking-wider text-[#9CA3AF] mb-2">
-                      Lead Summary
-                    </p>
-                    {detail.contact.leads[0] ? (
-                      <div className="p-3 rounded-lg bg-white border border-[#E5E7EB] space-y-1.5 text-xs">
-                        <div className="flex items-center justify-between">
-                          <span className="font-semibold text-[#111827]">
-                            {detail.contact.leads[0].stage?.name ?? detail.contact.leads[0].status}
+                {/* Messages + Right Details Split */}
+                <div className="flex-1 flex min-h-0 overflow-hidden">
+                  {/* Message Stream + Composer */}
+                  <div className="flex-1 flex flex-col min-w-0">
+                    <div className="flex-1 overflow-y-auto p-5 space-y-3">
+                      {!detail.channelConnection.connected && (
+                        <div className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 flex items-center justify-between gap-3 text-xs text-amber-900">
+                          <span className="flex items-center gap-2">
+                            <AlertTriangle className="h-4 w-4 shrink-0" />
+                            {detail.channelConnection.message}
                           </span>
-                          <Badge variant="brand">Score {detail.contact.leads[0].score}</Badge>
+                          <Link
+                            to="/app/integrations"
+                            className="font-semibold underline shrink-0"
+                          >
+                            Connect
+                          </Link>
                         </div>
+                      )}
+
+                      {detail.messages.map((m) => {
+                        const isOutbound = m.direction === 'OUTBOUND';
+                        return (
+                          <div
+                            key={m.id}
+                            className={`flex ${isOutbound ? 'justify-end' : 'justify-start'}`}
+                          >
+                            <div
+                              className={`max-w-[78%] rounded-2xl px-4 py-3 text-xs leading-relaxed ${
+                                isOutbound
+                                  ? 'bg-[#111827] text-white'
+                                  : 'bg-[#F3F4F6] text-[#111827]'
+                              }`}
+                            >
+                              <p className="whitespace-pre-wrap">{m.bodyText}</p>
+                              <div
+                                className={`mt-1.5 flex items-center gap-2 text-[10px] ${
+                                  isOutbound ? 'text-white/70' : 'text-[#6B7280]'
+                                }`}
+                              >
+                                <span>{new Date(m.sentAt).toLocaleString()}</span>
+                                {isOutbound && (
+                                  <span className="inline-flex items-center gap-0.5">
+                                    <CheckCheck className="h-3 w-3" /> {m.deliveryStatus}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })}
+
+                      {detail.internalNotes.map((n) => (
+                        <div
+                          key={n.id}
+                          className="rounded-xl border border-amber-200 bg-amber-50/70 px-3.5 py-2.5 text-xs"
+                        >
+                          <div className="flex items-center justify-between text-[10px] text-amber-800 mb-1">
+                            <span className="font-semibold inline-flex items-center gap-1">
+                              <StickyNote className="h-3 w-3" /> Internal note · {n.author.fullName}
+                            </span>
+                            <span>{new Date(n.createdAt).toLocaleString()}</span>
+                          </div>
+                          <p className="text-[#374151] whitespace-pre-wrap">{n.content}</p>
+                        </div>
+                      ))}
+                    </div>
+
+                    {/* Composer */}
+                    <div className="border-t border-[#E5E7EB] p-4 space-y-2.5 bg-[#FAFAFB]">
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                        <div className="inline-flex items-center gap-1 bg-[#EFEFF2] p-0.5 rounded-lg text-xs">
+                          {(
+                            [
+                              { id: 'reply', label: 'Reply' },
+                              { id: 'note', label: 'Internal Note' },
+                              { id: 'inbound', label: 'Log Inbound' },
+                            ] as const
+                          ).map((mode) => (
+                            <button
+                              key={mode.id}
+                              type="button"
+                              onClick={() => setComposerMode(mode.id)}
+                              className={`px-2.5 py-1 rounded-md font-medium transition-colors ${
+                                composerMode === mode.id
+                                  ? 'bg-white text-[#111827] shadow-sm'
+                                  : 'text-[#6B7280] hover:text-[#111827]'
+                              }`}
+                            >
+                              {mode.label}
+                            </button>
+                          ))}
+                        </div>
+
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          loading={generateAiReplyMutation.isPending}
+                          onClick={() => generateAiReplyMutation.mutate()}
+                        >
+                          <Bot className="h-3.5 w-3.5" /> Draft AI Reply
+                        </Button>
+                      </div>
+
+                      <div className="flex items-end gap-2">
+                        <textarea
+                          rows={3}
+                          value={draftText}
+                          onChange={(e) => setDraftText(e.target.value)}
+                          placeholder={
+                            composerMode === 'note'
+                              ? 'Add an internal note visible only to your team...'
+                              : composerMode === 'inbound'
+                                ? 'Paste or log an inbound customer message...'
+                                : 'Write your reply...'
+                          }
+                          className="flex-1 rounded-xl border border-[#E5E7EB] bg-white px-3 py-2 text-xs text-[#111827] placeholder:text-[#9CA3AF] focus:outline-none focus:border-[#111827] resize-none"
+                        />
+                        <Button
+                          size="sm"
+                          disabled={!draftText.trim() || sendMessageMutation.isPending}
+                          onClick={() => sendMessageMutation.mutate()}
+                        >
+                          <Send className="h-3.5 w-3.5" />
+                        </Button>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Contact & Activity Side Panel (desktop xl) */}
+                  <div className="hidden xl:flex flex-col w-[280px] border-l border-[#E5E7EB] p-4 overflow-y-auto space-y-5 bg-[#FAFAFB]">
+                    <div>
+                      <h3 className="text-[11px] font-semibold uppercase tracking-wider text-[#6B7280] mb-2">
+                        Contact
+                      </h3>
+                      <p className="text-xs font-semibold text-[#111827]">
+                        {detail.contact.firstName} {detail.contact.lastName ?? ''}
+                      </p>
+                      <p className="text-[11px] text-[#6B7280]">{detail.contact.email}</p>
+                      {detail.contact.company && (
+                        <p className="text-[11px] text-[#4B5563] mt-1">
+                          {detail.contact.jobTitle ? `${detail.contact.jobTitle} · ` : ''}
+                          {detail.contact.company}
+                        </p>
+                      )}
+                      {detail.contact.leads[0] && (
                         <Link
                           to={`/app/leads/${detail.contact.leads[0].id}`}
-                          className="text-[11px] text-[#2563EB] hover:underline inline-block"
+                          className="inline-flex items-center gap-1 mt-2 text-xs font-medium text-[#111827] hover:underline"
                         >
-                          Open full lead profile →
+                          Open Lead Profile (Score {detail.contact.leads[0].score})
                         </Link>
-                      </div>
-                    ) : (
-                      <p className="text-xs text-[#6B7280]">No linked CRM lead yet.</p>
-                    )}
-                  </div>
+                      )}
+                    </div>
 
-                  <div>
-                    <p className="text-[10px] font-semibold uppercase tracking-wider text-[#9CA3AF] mb-2">
-                      Tags
-                    </p>
-                    <TagSelector
-                      tags={detail.tags}
-                      onChange={(tags) => updateConvMutation.mutate({ tags })}
-                    />
-                  </div>
+                    <div>
+                      <h3 className="text-[11px] font-semibold uppercase tracking-wider text-[#6B7280] mb-2">
+                        Tags
+                      </h3>
+                      <TagSelector
+                        tags={detail.tags}
+                        onChange={(tags) => updateConvMutation.mutate({ tags })}
+                      />
+                    </div>
 
-                  <div>
-                    <p className="text-[10px] font-semibold uppercase tracking-wider text-[#9CA3AF] mb-2">
-                      Activity Timeline
-                    </p>
-                    <ActivityTimeline events={detail.activityEvents} />
+                    <div>
+                      <h3 className="text-[11px] font-semibold uppercase tracking-wider text-[#6B7280] mb-2">
+                        Activity
+                      </h3>
+                      <ActivityTimeline events={detail.activityEvents} />
+                    </div>
                   </div>
                 </div>
               </div>
-            </div>
-          )}
-        </Card>
+            )}
+          </div>
+        )}
       </div>
+
+      {/* Keyboard Shortcuts Modal */}
+      {shortcutsOpen && (
+        <div className="fixed inset-0 z-50 bg-black/35 flex items-center justify-center p-4">
+          <Card className="w-full max-w-sm p-5 space-y-3">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-semibold text-[#111827]">Inbox Shortcuts</h3>
+              <button
+                type="button"
+                onClick={() => setShortcutsOpen(false)}
+                className="text-[#6B7280] hover:text-[#111827]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="space-y-2 text-xs">
+              <div className="flex items-center justify-between">
+                <span className="text-[#4B5563]">Focus search</span>
+                <kbd className="px-2 py-0.5 rounded border border-[#E5E7EB] font-mono">/</kbd>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-[#4B5563]">Command palette</span>
+                <kbd className="px-2 py-0.5 rounded border border-[#E5E7EB] font-mono">⌘K</kbd>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-[#4B5563]">Close popovers</span>
+                <kbd className="px-2 py-0.5 rounded border border-[#E5E7EB] font-mono">Esc</kbd>
+              </div>
+            </div>
+          </Card>
+        </div>
+      )}
 
       {/* New Conversation Modal */}
       {newConvOpen && (
-        <div
-          className="fixed inset-0 z-50 bg-[#111827]/35 flex items-center justify-center p-4"
-          onClick={() => setNewConvOpen(false)}
-        >
-          <div
-            className="w-full max-w-md bg-white border border-[#E5E7EB] rounded-xl shadow-elevated p-5 space-y-4"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <h3 className="text-sm font-semibold text-[#111827]">Start New Conversation</h3>
+        <div className="fixed inset-0 z-50 bg-black/35 flex items-center justify-center p-4">
+          <Card className="w-full max-w-md p-6 space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-semibold text-[#111827]">New Conversation</h3>
+              <button
+                type="button"
+                onClick={() => setNewConvOpen(false)}
+                className="text-[#6B7280] hover:text-[#111827]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
             <div className="space-y-3">
               <div>
                 <label className="block text-xs font-medium text-[#374151] mb-1">Contact</label>
                 <select
                   value={newConvContactId}
                   onChange={(e) => setNewConvContactId(e.target.value)}
-                  className="w-full h-9 rounded-lg border border-[#E5E7EB] px-2.5 text-xs bg-white"
+                  className="w-full h-9 rounded-lg border border-[#E5E7EB] bg-white px-2.5 text-xs"
                 >
                   <option value="">Select a contact...</option>
-                  {contactsQuery.data?.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.firstName} {c.lastName ?? ''} ({c.email})
+                  {(contactsQuery.data ?? []).map((ct) => (
+                    <option key={ct.id} value={ct.id}>
+                      {ct.firstName} {ct.lastName ?? ''} ({ct.email})
                     </option>
                   ))}
                 </select>
               </div>
+
               <div>
                 <label className="block text-xs font-medium text-[#374151] mb-1">Channel</label>
                 <select
                   value={newConvChannel}
                   onChange={(e) =>
-                    setNewConvChannel(
-                      e.target.value as 'email' | 'linkedin' | 'whatsapp' | 'webhook'
-                    )
+                    setNewConvChannel(e.target.value as typeof newConvChannel)
                   }
-                  className="w-full h-9 rounded-lg border border-[#E5E7EB] px-2.5 text-xs bg-white"
+                  className="w-full h-9 rounded-lg border border-[#E5E7EB] bg-white px-2.5 text-xs"
                 >
                   <option value="email">Email</option>
-                  <option value="linkedin">LinkedIn (Authorized Partner)</option>
-                  <option value="whatsapp">WhatsApp Business</option>
+                  <option value="linkedin">LinkedIn</option>
+                  <option value="whatsapp">WhatsApp</option>
                   <option value="webhook">Webhook</option>
                 </select>
               </div>
+
               <div>
                 <label className="block text-xs font-medium text-[#374151] mb-1">Subject</label>
                 <input
+                  type="text"
                   value={newConvSubject}
                   onChange={(e) => setNewConvSubject(e.target.value)}
-                  placeholder="Enterprise pricing inquiry"
-                  className="w-full h-9 rounded-lg border border-[#E5E7EB] px-3 text-xs"
+                  placeholder="Re: Demo request"
+                  className="w-full h-9 rounded-lg border border-[#E5E7EB] bg-white px-2.5 text-xs"
                 />
               </div>
+
               <div>
                 <label className="block text-xs font-medium text-[#374151] mb-1">
-                  Initial Inbound Message (optional)
+                  Initial Message (optional)
                 </label>
                 <textarea
                   rows={3}
                   value={newConvBody}
                   onChange={(e) => setNewConvBody(e.target.value)}
-                  placeholder="Hi team, we'd love to see a demo of Neqtra AI..."
-                  className="w-full rounded-lg border border-[#E5E7EB] p-2.5 text-xs"
+                  placeholder="Enter message text..."
+                  className="w-full rounded-lg border border-[#E5E7EB] bg-white px-2.5 py-2 text-xs"
                 />
               </div>
             </div>
-            <div className="flex justify-end gap-2">
-              <Button variant="secondary" size="sm" onClick={() => setNewConvOpen(false)}>
+
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <Button size="sm" variant="secondary" onClick={() => setNewConvOpen(false)}>
                 Cancel
               </Button>
               <Button
                 size="sm"
-                loading={createConvMutation.isPending}
-                disabled={!newConvContactId}
+                disabled={!newConvContactId || createConvMutation.isPending}
                 onClick={() => createConvMutation.mutate()}
               >
-                Create Conversation
+                {createConvMutation.isPending ? 'Creating...' : 'Create'}
               </Button>
             </div>
-          </div>
+          </Card>
         </div>
       )}
     </div>
